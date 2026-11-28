@@ -1100,6 +1100,18 @@ export const api = {
       body: JSON.stringify({ status }),
     }),
 
+  mesTerminalProjectContext: (stageId) =>
+    request(`/mes/terminal/project-context?stage_id=${encodeURIComponent(stageId)}`),
+  mesTerminalProjectContextSelect: (stageId, projectId) =>
+    request("/mes/terminal/project-context", {
+      method: "POST",
+      body: JSON.stringify({ stage_id: stageId, project_id: projectId }),
+    }),
+  mesTerminalProjectContextClear: (stageId) =>
+    request(`/mes/terminal/project-context?stage_id=${encodeURIComponent(stageId)}`, {
+      method: "DELETE",
+    }),
+
   mesLazerQueue: () => request("/mes/terminal/lazer/queue"),
   mesLazerJob: (id) => request(`/mes/terminal/lazer/jobs/${id}`),
   mesLazerAcceptJob: (id) =>
