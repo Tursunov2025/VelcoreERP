@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from services.detail_traceability import queue_detail_qr_print_jobs_if_job_completed
+
 from datetime import datetime
 
 from sqlalchemy.orm import Session, joinedload
@@ -15,6 +17,15 @@ from services.project_execution import record_absolute_operation
 YIGISH_STAGE_NAME = "Yig‘ish"
 QUEUE_JOB_STATUSES = ("released", "in_progress")
 PRIORITY_RANK = {"urgent": 0, "high": 1, "normal": 2, "low": 3}
+
+
+def is_yigish_production_part(line: MesJobYigishLine) -> bool:
+    if (getattr(line, "usage_type", None) or "").strip().lower() == "laminate_cut":
+        return False
+    item_type = (getattr(line, "item_type", None) or "").strip().lower()
+    if item_type:
+        return item_type == "part"
+    return line.part_id is not None
 
 
 def get_yigish_stage(db: Session) -> MesProductionStage | None:
@@ -61,7 +72,8 @@ def job_in_yigish_queue(job: MesProductionJob, yigish_stage_id: int) -> bool:
     yigish_lines = [
         line
         for line in (job.yigish_lines or [])
-        if float(line.allocated_quantity or 0) > 0
+        if is_yigish_production_part(line)
+        and float(line.allocated_quantity or 0) > 0
     ]
     if not yigish_lines:
         return False
@@ -94,7 +106,11 @@ def yigish_line_progress_pct(line: MesJobYigishLine) -> float:
 
 
 def job_yigish_progress_pct(job: MesProductionJob) -> float:
-    lines = [line for line in (job.yigish_lines or []) if float(line.allocated_quantity or 0) > 0]
+    lines = [
+        line for line in (job.yigish_lines or [])
+        if is_yigish_production_part(line)
+        and float(line.allocated_quantity or 0) > 0
+    ]
     if not lines:
         return 0.0
     total_allocated = sum(float(line.allocated_quantity or 0) for line in lines)
@@ -107,6 +123,8 @@ def job_yigish_progress_pct(job: MesProductionJob) -> float:
 def count_completed_yigish_lines(job: MesProductionJob) -> int:
     count = 0
     for line in job.yigish_lines or []:
+        if not is_yigish_production_part(line):
+            continue
         allocated = float(line.allocated_quantity or 0)
         completed = float(line.completed_quantity or 0)
         if allocated <= 0 or completed >= allocated:
@@ -134,7 +152,29 @@ def serialize_yigish_line_terminal(line: MesJobYigishLine) -> dict:
         "sort_order": line.sort_order,
         "progress_pct": progress,
         "is_yigish_relevant": True,
+        "drawing_url": _drawing_for_yigish_line(line),
+        "accessories": [
+            {
+                "id": accessory.id,
+                "material_id": accessory.material_id,
+                "material_code": accessory.material_code or "",
+                "material_name": accessory.material_name or "",
+                "unit": accessory.unit or "dona",
+                "quantity_per_detail": float(accessory.quantity_per_detail or 0),
+                "allocated_quantity": float(accessory.allocated_quantity or 0),
+            }
+            for accessory in (line.accessories or [])
+        ],
     }
+
+
+def _drawing_for_yigish_line(line) -> str:
+    job = line.job
+    if job is not None:
+        for bom_line in job.bom_lines or []:
+            if bom_line.part_id and bom_line.part_id == line.part_id and bom_line.drawing_url:
+                return bom_line.drawing_url
+    return ""
 
 
 def serialize_yigish_step(step: MesJobRouteStep | None) -> dict | None:
@@ -175,10 +215,14 @@ def serialize_terminal_job(
     include_bom: bool = True,
 ) -> dict:
     yigish_step = get_yigish_step(job, yigish_stage_id)
-    yigish_lines = sorted(
+    all_yigish_lines = sorted(
         job.yigish_lines or [],
         key=lambda line: (line.sort_order, line.id),
     )
+    yigish_lines = [
+        line for line in all_yigish_lines
+        if is_yigish_production_part(line)
+    ]
     yigish_parts = [
         line for line in yigish_lines
         if float(line.allocated_quantity or 0) > 0
@@ -204,6 +248,7 @@ def serialize_terminal_job(
         "overall_progress_pct": job_yigish_progress_pct(job),
         "yigish_line_count": len(yigish_lines),
         "yigish_part_count": len(yigish_parts),
+        "yigish_component_count": len(all_yigish_lines),
     }
     if include_bom:
         payload["yigish_parts"] = [
@@ -213,6 +258,11 @@ def serialize_terminal_job(
         payload["yigish_lines"] = [
             serialize_yigish_line_terminal(line)
             for line in yigish_lines
+        ]
+        payload["accessories"] = [
+            accessory
+            for line in payload["yigish_lines"]
+            for accessory in line["accessories"]
         ]
     return payload
 
@@ -225,7 +275,10 @@ def list_yigish_queue(db: Session, yigish_stage_id: int) -> list[dict]:
             joinedload(MesProductionJob.yigish_lines),
             joinedload(MesProductionJob.route_steps),
         )
-        .filter(MesProductionJob.status.in_(QUEUE_JOB_STATUSES))
+        .filter(
+            MesProductionJob.project.has(archived_at=None),
+            MesProductionJob.status.in_(QUEUE_JOB_STATUSES),
+        )
         .all()
     )
     queue = []
@@ -284,9 +337,10 @@ def start_yigish_job(db: Session, job: MesProductionJob, yigish_stage_id: int, u
         raise ValueError("Accept the job before starting work")
     if step.started_at:
         return
-    from services.material_auto_consumption import auto_consume_on_stage_start
 
-    auto_consume_on_stage_start(db, job, "Yig‘ish", username)
+    from services.detail_traceability import ensure_detail_qrs_for_first_stage
+    ensure_detail_qrs_for_first_stage(db, job, step, username)
+
     now = datetime.utcnow()
     log_value_change(
         db,
@@ -355,6 +409,7 @@ def _complete_yigish_step(
         old_status = job.status
         job.status = "completed"
         job.completed_at = now
+        queue_detail_qr_print_jobs_if_job_completed(db, job)
         log_value_change(
             db,
             username,
@@ -386,7 +441,11 @@ def update_yigish_quantities(
     if not step.started_at:
         raise ValueError("Start work before entering quantities")
 
-    line_map = {line.id: line for line in (job.yigish_lines or [])}
+    line_map = {
+        line.id: line
+        for line in (job.yigish_lines or [])
+        if is_yigish_production_part(line)
+    }
     now = datetime.utcnow()
     changed = False
 

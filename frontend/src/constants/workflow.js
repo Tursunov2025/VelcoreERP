@@ -98,6 +98,12 @@ export const NAV_ITEMS = [
 
   { path: "/mes/terminal/lazer", label: "Lazer Terminal", iconKey: "lazerTerminal", permission: "mes_terminal_lazer" },
 
+  { path: "/mes/terminal/probivka", label: "Probivka Terminal", iconKey: "probivkaTerminal", permission: "mes_terminal_probivka" },
+
+  { path: "/mes/terminal/sim-kesish", label: "Sim kesish terminali", iconKey: "simKesishTerminal", permission: "mes_terminal_sim_kesish" },
+
+  { path: "/mes/terminal/kantofka", label: "Kantofka terminali", iconKey: "kantofkaTerminal", permission: "mes_terminal_kantofka" },
+
   { path: "/mes/terminal/svarshik", label: "Svarshik Terminal", iconKey: "svarshikTerminal", permission: "mes_terminal_svarshik" },
 
   { path: "/mes/terminal/kraska", label: "Kraska Terminal", iconKey: "kraskaTerminal", permission: "mes_terminal_kraska" },
@@ -131,19 +137,18 @@ const DISPLAY_CENTER_SECTION = {
   iconKey: "displayCenter",
   emoji: "📺",
   path: "/display-center",
-  adminOnly: true,
-  permission: "settings",
+  permission: "display_center_view",
   children: [
-    { path: "/display-center", iconKey: "displayDashboard", adminOnly: true, permission: "settings" },
-    { path: "/display-center/displays", iconKey: "displayDisplays", adminOnly: true, permission: "settings" },
-    { path: "/display-center/playlists", iconKey: "displayPlaylists", adminOnly: true, permission: "settings" },
-    { path: "/display-center/widgets", iconKey: "displayWidgets", adminOnly: true, permission: "settings" },
-    { path: "/display-center/media", iconKey: "displayMediaLibrary", adminOnly: true, permission: "settings" },
-    { path: "/display-center/templates", iconKey: "displayTemplates", adminOnly: true, permission: "settings" },
-    { path: "/display-center/designer", iconKey: "displayDesigner", adminOnly: true, permission: "settings" },
-    { path: "/display-center/scheduler", iconKey: "displayScheduler", adminOnly: true, permission: "settings" },
-    { path: "/display-center/monitoring", iconKey: "displayMonitoring", adminOnly: true, permission: "settings" },
-    { path: "/display-center/settings", iconKey: "displaySettings", adminOnly: true, permission: "settings" },
+    { path: "/display-center", iconKey: "displayDashboard", permission: "display_center_view" },
+    { path: "/display-center/displays", iconKey: "displayDisplays", permission: "display_center_view" },
+    { path: "/display-center/playlists", iconKey: "displayPlaylists", permission: "display_center_view" },
+    { path: "/display-center/widgets", iconKey: "displayWidgets", permission: "display_center_view" },
+    { path: "/display-center/media", iconKey: "displayMediaLibrary", permission: "display_center_view" },
+    { path: "/display-center/templates", iconKey: "displayTemplates", permission: "display_center_view" },
+    { path: "/display-center/designer", iconKey: "displayDesigner", permission: "display_center_view" },
+    { path: "/display-center/scheduler", iconKey: "displayScheduler", permission: "display_center_view" },
+    { path: "/display-center/monitoring", iconKey: "displayMonitoring", permission: "display_center_view" },
+    { path: "/display-center/settings", iconKey: "displaySettings", permission: "display_center_view" },
   ],
 };
 

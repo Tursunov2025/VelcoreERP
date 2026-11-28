@@ -10,15 +10,21 @@ export default function MesHubPage() {
   const { traceabilityEnabled } = useFeatureFlags();
   const canView = hasPermission("mes_view");
   const canLazer = isAdmin || hasPermission("mes_terminal_lazer");
+  const canProbivka = isAdmin || hasPermission("mes_terminal_probivka");
+  const canSimKesish = isAdmin || hasPermission("mes_terminal_sim_kesish");
+  const canKantofka = isAdmin || hasPermission("mes_terminal_kantofka");
   const canSvarshik = isAdmin || hasPermission("mes_terminal_svarshik");
   const canYigish = isAdmin || hasPermission("mes_terminal_yigish");
+  const canLaminat = canView || isAdmin || hasPermission("mes_terminal_laminat");
   const canKraska = isAdmin || hasPermission("mes_terminal_kraska");
+  const canTemirTozalash = isAdmin || hasPermission("mes_terminal_temir_tozalash");
   const canQc = isAdmin || hasPermission("mes_terminal_qc");
   const canPackaging = isAdmin || hasPermission("mes_terminal_packaging");
   const canWarehouse = isAdmin || hasPermission("mes_terminal_warehouse");
   const canDispatch = isAdmin || hasPermission("mes_terminal_dispatch");
+  const canLlp = isAdmin || hasPermission("llp_view");
 
-  if (!canView && !canLazer && !canSvarshik && !canYigish && !canKraska && !canQc && !canPackaging && !canWarehouse && !canDispatch) {
+  if (!canView && !canLazer && !canProbivka && !canSimKesish && !canKantofka && !canSvarshik && !canYigish && !canLaminat && !canKraska && !canTemirTozalash && !canQc && !canPackaging && !canWarehouse && !canDispatch && !canLlp) {
     return (
       <p className="py-12 text-center text-red-500">{t("mes.noAccess")}</p>
     );
@@ -32,6 +38,36 @@ export default function MesHubPage() {
             title: t("mes.hubLazerTerminal"),
             desc: t("mes.hubLazerTerminalDesc"),
             emoji: "⚡",
+          },
+        ]
+      : []),
+    ...(canProbivka
+      ? [
+          {
+            to: "/mes/terminal/probivka",
+            title: t("mes.hubProbivkaTerminal"),
+            desc: t("mes.hubProbivkaTerminalDesc"),
+            emoji: "🔨",
+          },
+        ]
+      : []),
+    ...(canSimKesish
+      ? [
+          {
+            to: "/mes/terminal/sim-kesish",
+            title: "Sim kesish terminali",
+            desc: "Sim kesish navbati, loyiha va miqdor",
+            emoji: "✂️",
+          },
+        ]
+      : []),
+    ...(canKantofka
+      ? [
+          {
+            to: "/mes/terminal/kantofka",
+            title: "Kantofka terminali",
+            desc: "Kantofka navbati, loyiha va miqdor",
+            emoji: "🧷",
           },
         ]
       : []),
@@ -55,6 +91,16 @@ export default function MesHubPage() {
           },
         ]
       : []),
+    ...(canTemirTozalash
+      ? [
+          {
+            to: "/mes/terminal/temir-tozalash",
+            title: "Temir tozalash",
+            desc: "Detallarni tozalash va brakni belgilash",
+            emoji: "🧹",
+          },
+        ]
+      : []),
     ...(canYigish
       ? [
           {
@@ -62,6 +108,16 @@ export default function MesHubPage() {
             title: t("mes.hubYigishTerminal"),
             desc: t("mes.hubYigishTerminalDesc"),
             emoji: "🔧",
+          },
+        ]
+      : []),
+    ...(canLaminat
+      ? [
+          {
+            to: "/mes/terminal/laminat",
+            title: "Laminat terminali",
+            desc: "Laminat detallarini bichish va bajarilishini hisobga olish",
+            emoji: "🪵",
           },
         ]
       : []),
@@ -102,6 +158,16 @@ export default function MesHubPage() {
             title: t("mes.hubDispatchTerminal"),
             desc: t("mes.hubDispatchTerminalDesc"),
             emoji: "🚚",
+          },
+        ]
+      : []),
+    ...(canLlp
+      ? [
+          {
+            to: "/mes/llp",
+            title: "LLP hujjatlar markazi",
+            desc: "Excel va PDF hujjatlarini yuklash, saqlash va ko‘rish",
+            emoji: "📁",
           },
         ]
       : []),
