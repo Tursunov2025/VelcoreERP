@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams } from "react-router-dom";
 import { api } from "../../api/client";
+import MesDrawingLink from "../../components/mes/MesDrawingLink";
 import BackButton from "../../components/ui/BackButton";
 import ErrorAlert from "../../components/ui/ErrorAlert";
 import LoadingSpinner from "../../components/ui/LoadingSpinner";
@@ -267,6 +268,7 @@ export default function QcTerminalJobPage() {
                   <div>
                     <p className="font-mono font-bold">{line.part_number}</p>
                     <p className="text-sm">{line.part_name}</p>
+                    <div className="mt-2"><MesDrawingLink url={line.drawing_url} /></div>
                   </div>
                   <span className="text-sm font-bold">{Math.round(line.progress_pct || 0)}%</span>
                 </div>
@@ -317,7 +319,7 @@ export default function QcTerminalJobPage() {
                         min="0"
                         max={fieldMax}
                         step="any"
-                        disabled={field === "rework_quantity" || !canEnterQty || isCompleted || busy}
+                        disabled={!canEnterQty || isCompleted || busy}
                         value={quantities[line.id]?.[field] ?? formatQty(line[field])}
                         onChange={(e) => {
                           const raw = e.target.value;

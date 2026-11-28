@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from models import (
     AuditLog,
+    MesDetailQR,
     MesDispatch,
     MesDispatchPackage,
     MesFinishedGoodsInventory,
@@ -28,6 +29,7 @@ from models import (
     PackageLabel,
     PackageLocation,
     ProductPassport,
+    ProductPassportDetail,
     ProductPassportSequence,
     MesShipmentItem,
     MesTrip,
@@ -788,6 +790,17 @@ def serialize_product_passport(db: Session, passport: ProductPassport, *, includ
     return {
         "id": passport.id,
         "serial_number": passport.serial_number,
+        "detail_qrs": [
+            {
+                "id": link.detail_qr.id,
+                "serial_number": link.detail_qr.serial_number,
+                "part_id": link.detail_qr.part_id,
+            }
+            for link in db.query(ProductPassportDetail)
+            .filter(ProductPassportDetail.passport_id == passport.id)
+            .all()
+            if link.detail_qr is not None
+        ],
         "qr_token": passport.qr_token if include_internal else None,
         "qr_data": passport.qr_data,
         "product_code": template.code if template else "",
@@ -861,7 +874,34 @@ def generate_product_passports_for_package(db: Session, package_id: int, *, user
         )
         db.add(row); db.flush(); by_index[index] = row
         log_action(db, username, "product_passport.generate", "product_passport", row.id, serial)
-    return [by_index[i] for i in sorted(by_index)]
+    passports = [by_index[i] for i in sorted(by_index)]
+    _link_single_unit_detail_qrs(db, package, passports, username)
+    return passports
+
+
+def _link_single_unit_detail_qrs(db: Session, package, passports: list[ProductPassport], username: str) -> None:
+    """Attach this job's detail QR rows only when the package is one physical unit."""
+    if len(passports) != 1 or not package.job_id:
+        return
+    passport = passports[0]
+    already = {
+        row.detail_qr_id
+        for row in db.query(ProductPassportDetail.detail_qr_id).all()
+    }
+    qrs = (
+        db.query(MesDetailQR)
+        .filter(MesDetailQR.job_id == package.job_id)
+        .order_by(MesDetailQR.id)
+        .all()
+    )
+    for qr in qrs:
+        if qr.id in already:
+            continue
+        db.add(ProductPassportDetail(
+            passport_id=passport.id,
+            detail_qr_id=qr.id,
+            created_by=username,
+        ))
 
 
 def list_product_passports(db: Session, *, serial: str = "", product: str = "", project: str = "", package: str = "", trip: str = "", status: str = "", date_from: str = "", date_to: str = "", with_issues: bool = False) -> list[dict[str, Any]]:

@@ -1100,6 +1100,18 @@ export const api = {
       body: JSON.stringify({ status }),
     }),
 
+  mesTerminalProjectContext: (stageId) =>
+    request(`/mes/terminal/project-context?stage_id=${encodeURIComponent(stageId)}`),
+  mesTerminalProjectContextSelect: (stageId, projectId) =>
+    request("/mes/terminal/project-context", {
+      method: "POST",
+      body: JSON.stringify({ stage_id: stageId, project_id: projectId }),
+    }),
+  mesTerminalProjectContextClear: (stageId) =>
+    request(`/mes/terminal/project-context?stage_id=${encodeURIComponent(stageId)}`, {
+      method: "DELETE",
+    }),
+
   mesLazerQueue: () => request("/mes/terminal/lazer/queue"),
   mesLazerJob: (id) => request(`/mes/terminal/lazer/jobs/${id}`),
   mesLazerAcceptJob: (id) =>
@@ -1110,6 +1122,40 @@ export const api = {
     request(`/mes/terminal/lazer/jobs/${id}/complete`, { method: "POST" }),
   mesLazerUpdateQuantities: (id, lines) =>
     request(`/mes/terminal/lazer/jobs/${id}/quantities`, {
+      method: "PUT",
+      body: JSON.stringify({ lines }),
+    }),
+  mesSimKesishQueue: () => request("/mes/terminal/sim-kesish/queue"),
+  mesSimKesishBrigade: () => request("/mes/terminal/sim-kesish/brigade"),
+  mesSimKesishJob: (id) => request(`/mes/terminal/sim-kesish/jobs/${id}`),
+  mesSimKesishAcceptJob: (id) =>
+    request(`/mes/terminal/sim-kesish/jobs/${id}/accept`, { method: "POST" }),
+  mesSimKesishStartJob: (id) =>
+    request(`/mes/terminal/sim-kesish/jobs/${id}/start`, { method: "POST" }),
+  mesSimKesishCompleteJob: (id, workerUserIds = []) =>
+    request(`/mes/terminal/sim-kesish/jobs/${id}/complete`, {
+      method: "POST",
+      body: JSON.stringify({ worker_user_ids: workerUserIds }),
+    }),
+  mesSimKesishUpdateQuantities: (id, lines) =>
+    request(`/mes/terminal/sim-kesish/jobs/${id}/quantities`, {
+      method: "PUT",
+      body: JSON.stringify({ lines }),
+    }),
+  mesKantofkaQueue: () => request("/mes/terminal/kantofka/queue"),
+  mesKantofkaBrigade: () => request("/mes/terminal/kantofka/brigade"),
+  mesKantofkaJob: (id) => request(`/mes/terminal/kantofka/jobs/${id}`),
+  mesKantofkaAcceptJob: (id) =>
+    request(`/mes/terminal/kantofka/jobs/${id}/accept`, { method: "POST" }),
+  mesKantofkaStartJob: (id) =>
+    request(`/mes/terminal/kantofka/jobs/${id}/start`, { method: "POST" }),
+  mesKantofkaCompleteJob: (id, workerUserIds = []) =>
+    request(`/mes/terminal/kantofka/jobs/${id}/complete`, {
+      method: "POST",
+      body: JSON.stringify({ worker_user_ids: workerUserIds }),
+    }),
+  mesKantofkaUpdateQuantities: (id, lines) =>
+    request(`/mes/terminal/kantofka/jobs/${id}/quantities`, {
       method: "PUT",
       body: JSON.stringify({ lines }),
     }),

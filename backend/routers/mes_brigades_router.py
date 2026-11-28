@@ -164,10 +164,15 @@ def my_brigade_terminal_access(
 
     permission_map = {
         "Lazer": "mes_terminal_lazer",
+        "Probivka": "mes_terminal_probivka",
+        "Sim kesish": "mes_terminal_sim_kesish",
+        "Kantofka": "mes_terminal_kantofka",
         "Svarshik": "mes_terminal_svarshik",
         "Kraska": "mes_terminal_kraska",
+        "Temir tozalash": "mes_terminal_temir_tozalash",
         "Nazorat": "mes_terminal_qc",
         "Yig‘ish": "mes_terminal_yigish",
+        "Laminat": "mes_terminal_laminat",
         "Upakovka": "mes_terminal_packaging",
         "Sklad": "mes_terminal_warehouse",
         "Yuklash": "mes_terminal_dispatch",

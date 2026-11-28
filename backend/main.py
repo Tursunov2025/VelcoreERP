@@ -69,6 +69,9 @@ from routers import (
     llp_router,
     mes_jobs_router,
     mes_lazer_terminal_router,
+    mes_sim_kesish_terminal_router,
+    mes_kantofka_terminal_router,
+    mes_terminal_project_context_router,
     mes_yigish_terminal_router,
     mes_kraska_terminal_router,
     mes_monitor_router,
@@ -424,6 +427,9 @@ app.include_router(mes_router.router)
 app.include_router(mes_brigades_router.router)
 app.include_router(mes_jobs_router.router)
 app.include_router(mes_lazer_terminal_router.router)
+app.include_router(mes_sim_kesish_terminal_router.router)
+app.include_router(mes_kantofka_terminal_router.router)
+app.include_router(mes_terminal_project_context_router.router)
 app.include_router(mes_yigish_terminal_router.router)
 app.include_router(mes_svarshik_terminal_router.router)
 app.include_router(mes_monitor_router.router)

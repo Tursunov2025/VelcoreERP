@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams } from "react-router-dom";
 import { api } from "../../api/client";
+import MesDrawingLink from "../../components/mes/MesDrawingLink";
 import BackButton from "../../components/ui/BackButton";
 import ErrorAlert from "../../components/ui/ErrorAlert";
 import LoadingSpinner from "../../components/ui/LoadingSpinner";
@@ -462,6 +463,19 @@ export default function YigishTerminalJobPage() {
                     <p className="text-sm">
                       {line.part_name}
                     </p>
+                    <div className="mt-2">
+                      <MesDrawingLink url={line.drawing_url} />
+                    </div>
+                    {(line.accessories || []).length > 0 ? (
+                      <ul className="mt-2 space-y-1 text-xs text-[var(--brand-muted)]">
+                        {line.accessories.map((item) => (
+                          <li key={item.id}>
+                            Mahkamlash: {item.material_code ? `${item.material_code} · ` : ""}
+                            {item.material_name} — reja {item.allocated_quantity} {item.unit}
+                          </li>
+                        ))}
+                      </ul>
+                    ) : null}
                   </div>
 
                   <span className="text-sm font-bold">

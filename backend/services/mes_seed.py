@@ -28,6 +28,48 @@ def seed_mes_defaults(db: Session) -> None:
             existing.department = department
             existing.sort_order = order
             existing.is_active = True
+    laminat = (
+        db.query(MesProductionStage)
+        .filter(MesProductionStage.name == "Laminat")
+        .first()
+    )
+    if not laminat:
+        max_order = (
+            db.query(MesProductionStage.sort_order)
+            .order_by(MesProductionStage.sort_order.desc())
+            .first()
+        )
+        db.add(MesProductionStage(
+            name="Laminat",
+            department="Laminat",
+            sort_order=(max_order[0] if max_order and max_order[0] is not None else 0) + 1,
+            is_system=True,
+            is_active=True,
+        ))
+    else:
+        laminat.department = "Laminat"
+        laminat.is_active = True
+
+    for extra_name, extra_department in (("Sim kesish", "Kesish"), ("Kantofka", "Kesish")):
+        extra = (
+            db.query(MesProductionStage)
+            .filter(MesProductionStage.name == extra_name)
+            .first()
+        )
+        if not extra:
+            max_order = (
+                db.query(MesProductionStage.sort_order)
+                .order_by(MesProductionStage.sort_order.desc())
+                .first()
+            )
+            db.add(MesProductionStage(
+                name=extra_name,
+                department=extra_department,
+                sort_order=(max_order[0] if max_order and max_order[0] is not None else 0) + 1,
+                is_system=True,
+                is_active=True,
+            ))
+
     db.commit()
     seed_qc_rejection_reasons(db)
     seed_warehouse_locations(db)
