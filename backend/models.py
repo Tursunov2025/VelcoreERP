@@ -1338,6 +1338,27 @@ class ProductionProject(Base):
     releases = relationship("ProjectReleaseSnapshot", back_populates="project")
 
 
+class MesTerminalProjectContext(Base):
+    __tablename__ = "mes_terminal_project_contexts"
+    __table_args__ = (
+        UniqueConstraint(
+            "session_id",
+            "stage_id",
+            name="uq_mes_terminal_project_context_session_stage",
+        ),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    session_id = Column(Integer, ForeignKey("user_identity_sessions.id", ondelete="CASCADE"), nullable=False, index=True)
+    stage_id = Column(Integer, ForeignKey("mes_production_stages.id", ondelete="CASCADE"), nullable=False, index=True)
+    project_id = Column(Integer, ForeignKey("production_projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    updated_at = Column(DateTime, default=utcnow, onupdate=utcnow, nullable=False)
+
+    session = relationship("UserIdentitySession")
+    stage = relationship("MesProductionStage")
+    project = relationship("ProductionProject")
+
+
 class ProductionProjectLine(Base):
     __tablename__ = "production_project_lines"
     __table_args__ = (
@@ -1856,6 +1877,33 @@ class MesYigishLine(Base):
     )
     part = relationship("MesProductPart")
     material = relationship("Material")
+    accessories = relationship(
+        "MesYigishAccessory",
+        back_populates="yigish_line",
+        cascade="all, delete-orphan",
+        order_by="MesYigishAccessory.sort_order",
+    )
+
+
+class MesYigishAccessory(Base):
+    __tablename__ = "mes_yigish_accessories"
+    __table_args__ = (
+        UniqueConstraint("yigish_line_id", "material_id", name="uq_mes_yigish_accessory_material"),
+        CheckConstraint("quantity_per_detail > 0", name="ck_mes_yigish_accessory_positive"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    yigish_line_id = Column(Integer, ForeignKey("mes_yigish_lines.id", ondelete="CASCADE"), nullable=False, index=True)
+    material_id = Column(Integer, ForeignKey("materials.id"), nullable=False, index=True)
+    quantity_per_detail = Column(Float, nullable=False)
+    unit = Column(String(32), nullable=False, default="dona")
+    sort_order = Column(Integer, nullable=False, default=0)
+    is_active = Column(Boolean, nullable=False, default=True)
+    created_at = Column(DateTime, nullable=False, default=utcnow)
+    updated_at = Column(DateTime, nullable=False, default=utcnow, onupdate=utcnow)
+
+    yigish_line = relationship("MesYigishLine", back_populates="accessories")
+    material = relationship("Material")
 
 
 class MesProductionRoute(Base):
@@ -2072,6 +2120,35 @@ class MesJobYigishLine(Base):
     part = relationship("MesProductPart")
     material = relationship("Material")
     source_yigish_line = relationship("MesYigishLine")
+    accessories = relationship(
+        "MesJobYigishAccessory",
+        back_populates="job_yigish_line",
+        cascade="all, delete-orphan",
+        order_by="MesJobYigishAccessory.id",
+    )
+
+
+class MesJobYigishAccessory(Base):
+    __tablename__ = "mes_job_yigish_accessories"
+    __table_args__ = (
+        CheckConstraint("quantity_per_detail > 0", name="ck_mes_job_yigish_accessory_quantity_positive"),
+        CheckConstraint("allocated_quantity >= 0", name="ck_mes_job_yigish_accessory_allocated_nonnegative"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    job_yigish_line_id = Column(Integer, ForeignKey("mes_job_yigish_lines.id", ondelete="CASCADE"), nullable=False, index=True)
+    source_accessory_id = Column(Integer, ForeignKey("mes_yigish_accessories.id"), nullable=True, index=True)
+    material_id = Column(Integer, ForeignKey("materials.id"), nullable=False, index=True)
+    material_code = Column(String(100), nullable=True)
+    material_name = Column(String(255), nullable=False)
+    unit = Column(String(32), nullable=False, default="dona")
+    quantity_per_detail = Column(Float, nullable=False)
+    allocated_quantity = Column(Float, nullable=False, default=0)
+    sort_order = Column(Integer, nullable=False, default=0)
+    created_at = Column(DateTime, nullable=False, default=utcnow)
+
+    job_yigish_line = relationship("MesJobYigishLine", back_populates="accessories")
+    material = relationship("Material")
 
 
 class MesJobRouteStep(Base):
@@ -2241,6 +2318,29 @@ class ProductPassport(Base):
     project = relationship("ProductionProject")
     project_line = relationship("ProductionProjectLine")
     template = relationship("MesProductTemplate")
+    detail_links = relationship(
+        "ProductPassportDetail",
+        back_populates="passport",
+        cascade="all, delete-orphan",
+    )
+
+
+class ProductPassportDetail(Base):
+    """One physical detail QR inside one finished-product passport."""
+
+    __tablename__ = "product_passport_details"
+    __table_args__ = (
+        UniqueConstraint("detail_qr_id", name="uq_product_passport_detail_qr"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    passport_id = Column(Integer, ForeignKey("product_passports.id", ondelete="CASCADE"), nullable=False, index=True)
+    detail_qr_id = Column(Integer, ForeignKey("mes_detail_qrs.id", ondelete="CASCADE"), nullable=False, index=True)
+    created_at = Column(DateTime, default=utcnow, nullable=False)
+    created_by = Column(String(100), nullable=False, default="")
+
+    passport = relationship("ProductPassport", back_populates="detail_links")
+    detail_qr = relationship("MesDetailQR")
 
 
 class PrintJob(Base):
@@ -3300,3 +3400,54 @@ class MesGpsCommandQueue(Base):
 
     vehicle = relationship("MesVehicle")
     device = relationship("MesGpsDevice")
+
+
+class MesDetailQR(Base):
+    """Unique QR identity for one physical BOM detail unit."""
+
+    __tablename__ = "mes_detail_qrs"
+    __table_args__ = (
+        UniqueConstraint("bom_line_id", "unit_index", name="uq_mes_detail_qr_bom_unit"),
+        CheckConstraint("unit_index > 0", name="ck_mes_detail_qr_unit_positive"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    job_id = Column(Integer, ForeignKey("mes_production_jobs.id"), nullable=False, index=True)
+    bom_line_id = Column(Integer, ForeignKey("mes_job_bom_lines.id"), nullable=False, index=True)
+    part_id = Column(Integer, ForeignKey("mes_product_parts.id"), nullable=False, index=True)
+    first_stage_id = Column(Integer, ForeignKey("mes_production_stages.id"), nullable=True, index=True)
+    first_stage_name = Column(String(120), default="", nullable=False)
+    unit_index = Column(Integer, nullable=False)
+    serial_number = Column(String(64), unique=True, nullable=False, index=True)
+    qr_token = Column(String(80), unique=True, nullable=False, index=True)
+    qr_data = Column(Text, default="", nullable=False)
+    status = Column(String(32), default="created", nullable=False, index=True)
+    created_at = Column(DateTime, default=utcnow, nullable=False)
+    created_by = Column(String(100), default="", nullable=False)
+
+    job = relationship("MesProductionJob")
+    bom_line = relationship("MesJobBomLine")
+    part = relationship("MesProductPart")
+
+
+class DetailPrintJob(Base):
+    """Cloud print queue for one physical detail QR label."""
+
+    __tablename__ = "detail_print_jobs"
+    __table_args__ = (
+        UniqueConstraint("detail_qr_id", name="uq_detail_print_job_qr"),
+        CheckConstraint("status IN ('pending', 'printing', 'completed', 'failed')", name="ck_detail_print_job_status"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    detail_qr_id = Column(Integer, ForeignKey("mes_detail_qrs.id", ondelete="CASCADE"), nullable=False, index=True)
+    printer_name = Column(String(180), default="", nullable=False, index=True)
+    status = Column(String(24), default="pending", nullable=False, index=True)
+    created_at = Column(DateTime, default=utcnow, nullable=False)
+    started_at = Column(DateTime, nullable=True)
+    printed_at = Column(DateTime, nullable=True)
+    attempts = Column(Integer, default=0, nullable=False)
+    error_message = Column(Text, default="", nullable=False)
+
+    detail_qr = relationship("MesDetailQR")
+

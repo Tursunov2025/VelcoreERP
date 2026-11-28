@@ -4,6 +4,38 @@ from constants import ALL_PERMISSION_KEYS, DEFAULT_OPERATOR_PERMISSIONS, LLP_PER
 from models import Role, RolePermission, User, UserPermission
 
 
+def require_terminal_project_context(db: Session, user: User, job, stage_id: int) -> None:
+    """Match a project job to the project selected on this exact terminal stage.
+
+    Independent jobs keep the caller's existing terminal permission. This does
+    not grant execute rights and does not replace brigade or RBAC checks.
+    """
+    if not getattr(job, "project_id", None):
+        return
+    from fastapi import HTTPException
+
+    from services.mes_terminal_common import selected_terminal_project_id
+
+    if stage_id is None:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "terminal_project_mismatch",
+                "message": "Avval ushbu terminalda kerakli loyihani tanlang.",
+            },
+        )
+
+    selected_project_id = selected_terminal_project_id(db, user, int(stage_id))
+    if selected_project_id is None or int(selected_project_id) != int(job.project_id):
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "terminal_project_mismatch",
+                "message": "Avval ushbu terminalda kerakli loyihani tanlang.",
+            },
+        )
+
+
 def require_project_job_permission(db: Session, user: User, job, key: str) -> None:
     """Require the project-side half of a terminal permission intersection.
 

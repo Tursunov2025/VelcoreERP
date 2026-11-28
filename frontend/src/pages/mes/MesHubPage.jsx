@@ -55,8 +55,8 @@ export default function MesHubPage() {
       ? [
           {
             to: "/mes/terminal/sim-kesish",
-            title: "Sim kesish terminali",
-            desc: "Sim kesish navbati, loyiha va miqdor",
+            title: t("mes.sim_kesishTerminal"),
+            desc: t("mes.sim_kesishQueueSubtitle"),
             emoji: "✂️",
           },
         ]
@@ -65,8 +65,8 @@ export default function MesHubPage() {
       ? [
           {
             to: "/mes/terminal/kantofka",
-            title: "Kantofka terminali",
-            desc: "Kantofka navbati, loyiha va miqdor",
+            title: t("mes.kantofkaTerminal"),
+            desc: t("mes.kantofkaQueueSubtitle"),
             emoji: "🧷",
           },
         ]

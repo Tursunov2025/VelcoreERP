@@ -230,6 +230,10 @@ def run_migrations():
     from migrations.yigish_materials import upgrade_yigish_materials
     from migrations.production_brigades import upgrade_production_brigades
     from migrations.production_brigade_assignments import upgrade as upgrade_production_brigade_assignments
+    from migrations.yigish_accessories import upgrade_yigish_accessories
+    from migrations.mes_detail_qr import upgrade as upgrade_mes_detail_qr
+    from migrations.detail_print_jobs import upgrade as upgrade_detail_print_jobs
+    from migrations.product_passport_details import upgrade as upgrade_product_passport_details
 
     upgrade_production_projects(engine)
     upgrade_material_master(engine)
@@ -241,6 +245,12 @@ def run_migrations():
     upgrade_yigish_materials(engine)
     upgrade_production_brigades(engine)
     upgrade_production_brigade_assignments(engine)
+    upgrade_yigish_accessories(engine)
+    from models import MesTerminalProjectContext
+    MesTerminalProjectContext.__table__.create(bind=engine, checkfirst=True)
+    upgrade_mes_detail_qr(engine)
+    upgrade_detail_print_jobs(engine)
+    upgrade_product_passport_details(engine)
 
     if not DATABASE_URL.startswith("sqlite"):
 

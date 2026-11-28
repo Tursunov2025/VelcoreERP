@@ -6,9 +6,11 @@ import os
 from datetime import datetime, timedelta
 from typing import Any
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
 from models import (
+    DetailPrintJob,
     MesJobPackage,
     MesProductionJob,
     PackageLabel,
@@ -46,6 +48,38 @@ def resolve_printer_for_job(db: Session) -> dict | None:
         if _printer_uses_cloud_agent(p):
             return p
     return pick_auto_printer(printers)
+
+
+def queue_detail_qr_print_job(db: Session, detail_qr) -> DetailPrintJob:
+    """Create one idempotent cloud print task for a physical detail QR."""
+    existing = (
+        db.query(DetailPrintJob)
+        .filter(DetailPrintJob.detail_qr_id == detail_qr.id)
+        .first()
+    )
+    if existing:
+        return existing
+
+    printer = resolve_printer_for_job(db)
+    row = DetailPrintJob(
+        detail_qr_id=detail_qr.id,
+        printer_name=((printer or {}).get("windows_printer_name") or printer_display_name(printer)).strip(),
+        status="pending",
+    )
+    try:
+        with db.begin_nested():
+            db.add(row)
+            db.flush()
+        return row
+    except IntegrityError:
+        winner = (
+            db.query(DetailPrintJob)
+            .filter(DetailPrintJob.detail_qr_id == detail_qr.id)
+            .first()
+        )
+        if winner is None:
+            raise
+        return winner
 
 
 def printer_display_name(printer: dict | None) -> str:

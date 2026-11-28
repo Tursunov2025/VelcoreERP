@@ -40,6 +40,10 @@ import MesJobFormPage from "./pages/mes/MesJobFormPage";
 import MesJobDetailPage from "./pages/mes/MesJobDetailPage";
 import LazerTerminalQueuePage from "./pages/mes/LazerTerminalQueuePage";
 import LazerTerminalJobPage from "./pages/mes/LazerTerminalJobPage";
+import SimKesishTerminalQueuePage from "./pages/mes/SimKesishTerminalQueuePage";
+import SimKesishTerminalJobPage from "./pages/mes/SimKesishTerminalJobPage";
+import KantofkaTerminalQueuePage from "./pages/mes/KantofkaTerminalQueuePage";
+import KantofkaTerminalJobPage from "./pages/mes/KantofkaTerminalJobPage";
 import SvarshikTerminalQueuePage from "./pages/mes/SvarshikTerminalQueuePage";
 import YigishTerminalQueuePage from "./pages/mes/YigishTerminalQueuePage";
 import YigishTerminalJobPage from "./pages/mes/YigishTerminalJobPage";
@@ -223,6 +227,10 @@ function AppRoutes() {
             <Route path="mes/terminal/lazer" element={<LazerTerminalQueuePage />} />
             <Route path="mes/terminal/lazer/jobs/:id" element={<LazerTerminalJobPage />} />
             <Route path="mes/terminal/lazer/stock" element={<SvarshikStockPage mode="lazer" />} />
+            <Route path="mes/terminal/sim-kesish" element={<SimKesishTerminalQueuePage />} />
+            <Route path="mes/terminal/sim-kesish/jobs/:id" element={<SimKesishTerminalJobPage />} />
+            <Route path="mes/terminal/kantofka" element={<KantofkaTerminalQueuePage />} />
+            <Route path="mes/terminal/kantofka/jobs/:id" element={<KantofkaTerminalJobPage />} />
             <Route path="mes/terminal/svarshik" element={<SvarshikTerminalQueuePage />} />
             <Route path="mes/terminal/yigish" element={<YigishTerminalQueuePage />} />
             <Route path="mes/terminal/yigish/jobs/:id" element={<YigishTerminalJobPage />} />

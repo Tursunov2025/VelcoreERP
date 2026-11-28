@@ -11,8 +11,14 @@ from services.mes_terminal_common import PRIORITY_RANK, get_active_step, ordered
 
 MONITOR_STAGES = [
     "Lazer",
+    "Probivka",
+    "Sim kesish",
+    "Kantofka",
     "Svarshik",
+    "Temir tozalash",
     "Kraska",
+    "Laminat",
+    "Yig‘ish",
     "Nazorat",
     "Upakovka",
     "Sklad",
@@ -59,8 +65,16 @@ def monitor_stage_status(job: MesProductionJob, monitor_name: str) -> str:
 
 
 def build_route_timeline(job: MesProductionJob) -> list[dict]:
+    """Show the job's own route. Stages that are not on this product stay off the line."""
+    names = []
+    for step in ordered_steps(job):
+        name = (step.stage_name or "").strip()
+        if name and name not in names:
+            names.append(name)
+    if not names:
+        names = list(MONITOR_STAGES)
     timeline = []
-    for stage_name in MONITOR_STAGES:
+    for stage_name in names:
         steps = steps_for_monitor_stage(job, stage_name)
         timeline.append(
             {
