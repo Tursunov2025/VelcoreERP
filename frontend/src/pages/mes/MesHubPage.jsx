@@ -174,6 +174,12 @@ export default function MesHubPage() {
     ...(canView
       ? [
           {
+            to: "/mes/route-monitor",
+            title: "Marshrut monitoringi",
+            desc: "Loyiha detallarining terminal, oila va bosqich holati",
+            emoji: "🧭",
+          },
+          {
             to: "/mes/monitor",
             title: t("mes.hubProductionMonitor"),
             desc: t("mes.hubProductionMonitorDesc"),

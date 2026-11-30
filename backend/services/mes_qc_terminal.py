@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from services.detail_traceability import queue_detail_qr_print_jobs_if_job_completed
+
 from datetime import datetime, time
 
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, joinedload, object_session
 
 from models import (
@@ -26,6 +28,7 @@ from services.mes_terminal_common import (
     serialize_route_step,
     sort_queue,
     terminal_step_state,
+    filter_terminal_queue_by_project,
     project_terminal_metadata,
 )
 
@@ -135,6 +138,7 @@ def serialize_rework(record: MesJobRework) -> dict:
     return {
         "id": record.id,
         "job_id": record.job_id,
+        "project_id": record.job.project_id if record.job else None,
         "bom_line_id": record.bom_line_id,
         "part_number": record.bom_line.part_number if record.bom_line else "",
         "part_name": record.bom_line.part_name if record.bom_line else "",
@@ -158,6 +162,9 @@ def serialize_bom_line_terminal(db: Session, job: MesProductionJob, line: MesJob
     dispositioned = line_disposition_total(line)
     return {
         "id": line.id,
+        "source_template_id": line.source_template_id,
+        "source_template_code": line.source_template_code,
+        "source_template_name": line.source_template_name,
         "part_id": line.part_id,
         "part_number": line.part_number,
         "part_name": line.part_name,
@@ -238,7 +245,13 @@ def list_qc_queue(db: Session, qc_ids: set[int]) -> list[dict]:
             joinedload(MesProductionJob.bom_lines),
             joinedload(MesProductionJob.route_steps),
         )
-        .filter(MesProductionJob.status.in_(QUEUE_JOB_STATUSES))
+        .filter(
+            MesProductionJob.status.in_(QUEUE_JOB_STATUSES),
+            or_(
+                MesProductionJob.project_id.is_(None),
+                MesProductionJob.project.has(archived_at=None),
+            ),
+        )
         .all()
     )
     queue = []
@@ -267,35 +280,42 @@ def list_rework_queue(db: Session) -> list[dict]:
             joinedload(MesJobRework.bom_line),
             joinedload(MesJobRework.rejection_reason),
         )
-        .filter(MesJobRework.status.in_(("pending", "in_progress")))
+        .filter(
+            MesJobRework.status.in_(("pending", "in_progress")),
+            MesJobRework.job.has(
+                MesProductionJob.project.has(archived_at=None)
+            ),
+        )
         .order_by(MesJobRework.created_at.desc())
         .all()
     )
     return [serialize_rework(r) for r in records]
 
 
-def qc_dashboard(db: Session, qc_ids: set[int]) -> dict:
-    queue = list_qc_queue(db, qc_ids)
+def qc_dashboard(db: Session, qc_ids: set[int], selected_project_id: int | None = None) -> dict:
+    """Counters use the same project and status filter as the visible queue."""
+    queue = filter_terminal_queue_by_project(list_qc_queue(db, qc_ids), selected_project_id)
     active = sum(1 for job in queue if job.get("step_state") == "in_progress")
     waiting = sum(1 for job in queue if job.get("step_state") in ("pending_accept", "accepted"))
 
     today_start = datetime.combine(datetime.utcnow().date(), time.min)
-    completed_today = (
+    completed_query = (
         db.query(MesJobRouteStep)
+        .join(MesProductionJob, MesJobRouteStep.job_id == MesProductionJob.id)
         .filter(
             MesJobRouteStep.stage_id.in_(qc_ids),
             MesJobRouteStep.completed_at.isnot(None),
             MesJobRouteStep.completed_at >= today_start,
         )
-        .count()
     )
+    if selected_project_id is None:
+        completed_query = completed_query.filter(MesProductionJob.project_id.is_(None))
+    else:
+        completed_query = completed_query.filter(MesProductionJob.project_id == int(selected_project_id))
+    completed_today = completed_query.count()
 
-    rework_jobs = (
-        db.query(MesJobRework.job_id)
-        .filter(MesJobRework.status.in_(("pending", "in_progress")))
-        .distinct()
-        .count()
-    )
+    rework_records = filter_terminal_queue_by_project(list_rework_queue(db), selected_project_id)
+    rework_jobs = len({record.get("job_id") for record in rework_records if record.get("job_id") is not None})
 
     return {
         "active_inspections": active,
@@ -397,6 +417,7 @@ def _complete_qc_step(
         old_status = job.status
         job.status = "completed"
         job.completed_at = now
+        queue_detail_qr_print_jobs_if_job_completed(db, job)
         log_value_change(
             db, username, "status", "mes_production_job", job.id, "status", old_status, job.status
         )

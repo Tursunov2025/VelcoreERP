@@ -34,6 +34,11 @@ def bom_summary(lines: list[MesBomLine]) -> dict[str, float | int]:
     }
 
 
+def _line_route(line) -> dict | None:
+    from services.bom_line_route import route_summary
+    return route_summary(line)
+
+
 def serialize_bom_line(line: MesBomLine) -> dict:
     part = line.part
     return {
@@ -54,6 +59,7 @@ def serialize_bom_line(line: MesBomLine) -> dict:
         "sort_order": line.sort_order,
         "is_active": bool(line.is_active),
         "created_at": line.created_at,
+        "route": _line_route(line),
     }
 
 

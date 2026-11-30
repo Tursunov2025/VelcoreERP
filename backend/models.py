@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import Boolean, CheckConstraint, Column, DateTime, Float, ForeignKey, Index, Integer, Numeric, String, Text, UniqueConstraint, JSON
+from sqlalchemy import Boolean, CheckConstraint, Column, DateTime, Float, ForeignKey, Index, Integer, Numeric, String, Text, UniqueConstraint, JSON, text
 from sqlalchemy.orm import relationship
 
 from database import Base
@@ -797,6 +797,9 @@ class MaterialBomLine(Base):
     part_id = Column(Integer, ForeignKey("mes_product_parts.id"), index=True, nullable=False)
     material_id = Column(Integer, ForeignKey("materials.id"), index=True, nullable=False)
     quantity_per_part = Column(Float, nullable=False, default=0.0)
+    cut_length_mm = Column(Float, nullable=True)
+    cut_width_mm = Column(Float, nullable=True)
+    pieces_per_part = Column(Integer, nullable=True)
     sort_order = Column(Integer, default=0)
     is_active = Column(Boolean, default=True)
     created_at = Column(DateTime, default=utcnow)
@@ -1333,9 +1336,38 @@ class ProductionProject(Base):
     released_at = Column(DateTime, nullable=True)
     completed_at = Column(DateTime, nullable=True)
     cancelled_at = Column(DateTime, nullable=True)
+    archived_at = Column(DateTime, nullable=True, index=True)
+    archived_by = Column(String(100), nullable=True)
 
     lines = relationship("ProductionProjectLine", back_populates="project", cascade="all, delete-orphan")
     releases = relationship("ProjectReleaseSnapshot", back_populates="project")
+    passport = relationship("ProjectPassport", back_populates="project", uselist=False, cascade="all, delete-orphan")
+
+
+class ProjectPassport(Base):
+    """One QR passport for the complete production project."""
+
+    __tablename__ = "project_passports"
+
+    id = Column(Integer, primary_key=True, index=True)
+    project_id = Column(
+        Integer,
+        ForeignKey("production_projects.id", ondelete="CASCADE"),
+        unique=True,
+        nullable=False,
+        index=True,
+    )
+    passport_number = Column(String(40), unique=True, nullable=False, index=True)
+    qr_token = Column(String(80), unique=True, nullable=False, index=True)
+    qr_data = Column(Text, default="", nullable=False)
+    status = Column(String(32), nullable=False, default="active", index=True)
+    created_at = Column(DateTime, default=utcnow, nullable=False)
+    finalized_at = Column(DateTime, nullable=True)
+    created_by = Column(String(100), nullable=False)
+
+    project = relationship("ProductionProject", back_populates="passport")
+
+
 
 
 class MesTerminalProjectContext(Base):
@@ -1349,9 +1381,24 @@ class MesTerminalProjectContext(Base):
     )
 
     id = Column(Integer, primary_key=True, index=True)
-    session_id = Column(Integer, ForeignKey("user_identity_sessions.id", ondelete="CASCADE"), nullable=False, index=True)
-    stage_id = Column(Integer, ForeignKey("mes_production_stages.id", ondelete="CASCADE"), nullable=False, index=True)
-    project_id = Column(Integer, ForeignKey("production_projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    session_id = Column(
+        Integer,
+        ForeignKey("user_identity_sessions.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    stage_id = Column(
+        Integer,
+        ForeignKey("mes_production_stages.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    project_id = Column(
+        Integer,
+        ForeignKey("production_projects.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
     updated_at = Column(DateTime, default=utcnow, onupdate=utcnow, nullable=False)
 
     session = relationship("UserIdentitySession")
@@ -1419,6 +1466,11 @@ class ProjectReleaseSnapshot(Base):
     project = relationship("ProductionProject", back_populates="releases")
     line_bom_snapshots = relationship("ProjectLineBomSnapshot", back_populates="release", cascade="all, delete-orphan")
     detail_requirements = relationship("ProjectDetailRequirement", back_populates="release", cascade="all, delete-orphan")
+    line_dispatch_snapshots = relationship(
+        "ProjectLineDispatchSnapshot",
+        back_populates="release",
+        cascade="all, delete-orphan",
+    )
 
 
 class ProjectLineBomSnapshot(Base):
@@ -1429,7 +1481,13 @@ class ProjectLineBomSnapshot(Base):
     release_id = Column(Integer, ForeignKey("project_release_snapshots.id", ondelete="CASCADE"), nullable=False, index=True)
     project_line_id = Column(Integer, ForeignKey("production_project_lines.id"), nullable=False, index=True)
     product_id = Column(Integer, ForeignKey("mes_product_templates.id"), nullable=False, index=True)
-    source_bom_line_id = Column(Integer, ForeignKey("mes_bom_lines.id"), nullable=False, index=True)
+    source_bom_line_id = Column(Integer, ForeignKey("mes_bom_lines.id"), nullable=True, index=True)
+    source_yigish_line_id = Column(
+        Integer,
+        ForeignKey("mes_yigish_lines.id"),
+        nullable=True,
+        index=True,
+    )
     detail_id = Column(Integer, ForeignKey("mes_product_parts.id"), nullable=False, index=True)
     product_code = Column(String(100), nullable=False)
     product_name = Column(String(255), nullable=False)
@@ -1444,6 +1502,69 @@ class ProjectLineBomSnapshot(Base):
     created_at = Column(DateTime, default=utcnow, nullable=False)
 
     release = relationship("ProjectReleaseSnapshot", back_populates="line_bom_snapshots")
+    part_route_steps = relationship("MesJobPartRouteStep", back_populates="bom_snapshot")
+
+
+
+class ProjectLineDispatchSnapshot(Base):
+    """Frozen dispatch contents of a released project line."""
+
+    __tablename__ = "project_line_dispatch_snapshots"
+    __table_args__ = (
+        CheckConstraint(
+            "source_quantity > 0 AND product_quantity > 0 AND gross_quantity > 0",
+            name="ck_project_dispatch_positive",
+        ),
+        CheckConstraint(
+            "(part_id IS NOT NULL AND material_id IS NULL) OR "
+            "(part_id IS NULL AND material_id IS NOT NULL)",
+            name="ck_project_dispatch_one_item",
+        ),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    release_id = Column(
+        Integer,
+        ForeignKey("project_release_snapshots.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    project_line_id = Column(
+        Integer, ForeignKey("production_project_lines.id"),
+        nullable=False, index=True,
+    )
+    product_id = Column(
+        Integer, ForeignKey("mes_product_templates.id"),
+        nullable=False, index=True,
+    )
+    source_dispatch_line_id = Column(
+        Integer, ForeignKey("mes_dispatch_lines.id"),
+        nullable=True, index=True,
+    )
+    part_id = Column(
+        Integer, ForeignKey("mes_product_parts.id"),
+        nullable=True, index=True,
+    )
+    material_id = Column(
+        Integer, ForeignKey("materials.id"),
+        nullable=True, index=True,
+    )
+    product_code = Column(String(100), nullable=False)
+    product_name = Column(String(255), nullable=False)
+    item_code = Column(String(100), nullable=False)
+    item_name = Column(String(255), nullable=False)
+    unit = Column(String(32), nullable=False)
+    source_quantity = Column(Float, nullable=False)
+    product_quantity = Column(Float, nullable=False)
+    gross_quantity = Column(Float, nullable=False)
+    notes = Column(Text, default="")
+    metadata_json = Column(JSON, default=dict)
+    created_at = Column(DateTime, default=utcnow, nullable=False)
+
+    release = relationship(
+        "ProjectReleaseSnapshot",
+        back_populates="line_dispatch_snapshots",
+    )
 
 
 class ProjectDetailRequirement(Base):
@@ -1731,6 +1852,7 @@ class MesProductPart(Base):
     unit = Column(String, default="dona")
     description = Column(Text, default="")
     material_id = Column(Integer, ForeignKey("materials.id"), nullable=True, index=True)
+    template_id = Column(Integer, ForeignKey("mes_product_templates.id"), nullable=True, index=True)
     is_active = Column(Boolean, default=True)
     deleted_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=utcnow)
@@ -1738,6 +1860,11 @@ class MesProductPart(Base):
     created_by = Column(String, nullable=False)
 
     material = relationship("Material")
+    main_template = relationship(
+        "MesProductTemplate",
+        back_populates="primary_parts",
+        foreign_keys=[template_id],
+    )
     bom_lines = relationship("MesBomLine", back_populates="part")
     material_bom_lines = relationship(
         "MaterialBomLine", back_populates="part", cascade="all, delete-orphan"
@@ -1784,11 +1911,19 @@ class MesProductTemplate(Base):
     created_by = Column(String, nullable=False)
 
     category = relationship("MesProductCategory", back_populates="templates")
+    primary_parts = relationship(
+        "MesProductPart",
+        back_populates="main_template",
+        foreign_keys="MesProductPart.template_id",
+    )
     bom_lines = relationship(
         "MesBomLine", back_populates="template", cascade="all, delete-orphan"
     )
     yigish_lines = relationship(
         "MesYigishLine", back_populates="template", cascade="all, delete-orphan"
+    )
+    dispatch_lines = relationship(
+        "MesDispatchLine", back_populates="template", cascade="all, delete-orphan"
     )
     routes = relationship(
         "MesProductionRoute",
@@ -1803,6 +1938,72 @@ class MesProductTemplate(Base):
         "MesProductionRoute",
         foreign_keys=[default_route_id],
         post_update=True,
+    )
+
+
+class MesTemplateImage(Base):
+    __tablename__ = "mes_template_images"
+
+    id = Column(Integer, primary_key=True, index=True)
+    template_id = Column(
+        Integer,
+        ForeignKey("mes_product_templates.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    image_url = Column(String(500), nullable=False)
+    original_name = Column(String(255), default="")
+    sort_order = Column(Integer, default=0, nullable=False)
+    is_primary = Column(Boolean, default=False, nullable=False)
+    zoom = Column(Float, default=1.0, nullable=False)
+    created_at = Column(DateTime, default=utcnow, nullable=False)
+    created_by = Column(String(100), nullable=False)
+
+
+class MesTemplateLink(Base):
+    __tablename__ = "mes_template_links"
+    __table_args__ = (
+        UniqueConstraint(
+            "parent_template_id",
+            "child_template_id",
+            name="uq_mes_template_link_parent_child",
+        ),
+        CheckConstraint(
+            "parent_template_id != child_template_id",
+            name="ck_mes_template_link_not_self",
+        ),
+        CheckConstraint(
+            "required_quantity > 0",
+            name="ck_mes_template_link_quantity_positive",
+        ),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    parent_template_id = Column(
+        Integer,
+        ForeignKey("mes_product_templates.id"),
+        nullable=False,
+        index=True,
+    )
+    child_template_id = Column(
+        Integer,
+        ForeignKey("mes_product_templates.id"),
+        nullable=False,
+        index=True,
+    )
+    required_quantity = Column(Float, default=1.0, nullable=False)
+    sort_order = Column(Integer, default=0, nullable=False)
+    is_active = Column(Boolean, default=True, nullable=False)
+    created_at = Column(DateTime, default=utcnow, nullable=False)
+    updated_at = Column(DateTime, default=utcnow, onupdate=utcnow, nullable=False)
+
+    parent_template = relationship(
+        "MesProductTemplate",
+        foreign_keys=[parent_template_id],
+    )
+    child_template = relationship(
+        "MesProductTemplate",
+        foreign_keys=[child_template_id],
     )
 
 
@@ -1863,6 +2064,13 @@ class MesYigishLine(Base):
         index=True,
         nullable=True,
     )
+    item_type = Column(String(32), nullable=True, default="part")
+    usage_type = Column(String(32), nullable=True, default="standard")
+    length_mm = Column(Float, nullable=True)
+    width_mm = Column(Float, nullable=True)
+    thickness_mm = Column(Float, nullable=True)
+    custom_code = Column(String(100), nullable=True)
+    custom_name = Column(String(255), nullable=True)
     required_quantity = Column(Float, default=1.0, nullable=False)
     unit = Column(String, nullable=True)
     notes = Column(Text, default="")
@@ -1888,21 +2096,93 @@ class MesYigishLine(Base):
 class MesYigishAccessory(Base):
     __tablename__ = "mes_yigish_accessories"
     __table_args__ = (
-        UniqueConstraint("yigish_line_id", "material_id", name="uq_mes_yigish_accessory_material"),
-        CheckConstraint("quantity_per_detail > 0", name="ck_mes_yigish_accessory_positive"),
+        UniqueConstraint(
+            "yigish_line_id", "material_id",
+            name="uq_mes_yigish_accessory_material",
+        ),
+        CheckConstraint(
+            "quantity_per_detail > 0",
+            name="ck_mes_yigish_accessory_positive",
+        ),
     )
 
     id = Column(Integer, primary_key=True, index=True)
-    yigish_line_id = Column(Integer, ForeignKey("mes_yigish_lines.id", ondelete="CASCADE"), nullable=False, index=True)
-    material_id = Column(Integer, ForeignKey("materials.id"), nullable=False, index=True)
+    yigish_line_id = Column(
+        Integer,
+        ForeignKey("mes_yigish_lines.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    material_id = Column(
+        Integer,
+        ForeignKey("materials.id"),
+        nullable=False,
+        index=True,
+    )
     quantity_per_detail = Column(Float, nullable=False)
     unit = Column(String(32), nullable=False, default="dona")
     sort_order = Column(Integer, nullable=False, default=0)
     is_active = Column(Boolean, nullable=False, default=True)
     created_at = Column(DateTime, nullable=False, default=utcnow)
-    updated_at = Column(DateTime, nullable=False, default=utcnow, onupdate=utcnow)
+    updated_at = Column(
+        DateTime, nullable=False, default=utcnow, onupdate=utcnow
+    )
 
-    yigish_line = relationship("MesYigishLine", back_populates="accessories")
+    yigish_line = relationship(
+        "MesYigishLine", back_populates="accessories"
+    )
+    material = relationship("Material")
+
+
+class MesDispatchLine(Base):
+    """Independent dispatch packing/list contents per product template."""
+
+    __tablename__ = "mes_dispatch_lines"
+    __table_args__ = (
+        UniqueConstraint(
+            "template_id", "part_id",
+            name="uq_mes_dispatch_template_part",
+        ),
+        UniqueConstraint(
+            "template_id", "material_id",
+            name="uq_mes_dispatch_template_material",
+        ),
+        CheckConstraint(
+            "(part_id IS NOT NULL AND material_id IS NULL) OR "
+            "(part_id IS NULL AND material_id IS NOT NULL)",
+            name="ck_mes_dispatch_one_item",
+        ),
+        CheckConstraint(
+            "required_quantity > 0",
+            name="ck_mes_dispatch_positive",
+        ),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    template_id = Column(
+        Integer, ForeignKey("mes_product_templates.id"),
+        nullable=False, index=True,
+    )
+    part_id = Column(
+        Integer, ForeignKey("mes_product_parts.id"),
+        nullable=True, index=True,
+    )
+    material_id = Column(
+        Integer, ForeignKey("materials.id"),
+        nullable=True, index=True,
+    )
+    required_quantity = Column(Float, nullable=False, default=1.0)
+    unit = Column(String(32), nullable=True)
+    notes = Column(Text, default="")
+    sort_order = Column(Integer, nullable=False, default=0)
+    is_active = Column(Boolean, nullable=False, default=True)
+    deleted_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=utcnow)
+
+    template = relationship(
+        "MesProductTemplate", back_populates="dispatch_lines",
+    )
+    part = relationship("MesProductPart")
     material = relationship("Material")
 
 
@@ -1955,6 +2235,54 @@ class MesRouteStep(Base):
     stage = relationship("MesProductionStage", back_populates="route_steps")
 
 
+class MesRouteLibrary(Base):
+    """Reusable, independent snapshot of a production route."""
+    __tablename__ = "mes_route_library"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(160), nullable=False)
+    description = Column(Text, default="")
+    is_active = Column(Boolean, default=True, nullable=False)
+    created_by = Column(String(100), nullable=False)
+    created_at = Column(DateTime, default=utcnow, nullable=False)
+    updated_at = Column(DateTime, default=utcnow, onupdate=utcnow, nullable=False)
+
+    steps = relationship(
+        "MesRouteLibraryStep",
+        back_populates="library",
+        cascade="all, delete-orphan",
+        order_by="MesRouteLibraryStep.step_order",
+    )
+
+
+class MesRouteLibraryStep(Base):
+    __tablename__ = "mes_route_library_steps"
+    __table_args__ = (
+        UniqueConstraint("library_id", "step_order",
+                         name="uq_mes_route_library_step_order"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    library_id = Column(
+        Integer, ForeignKey("mes_route_library.id", ondelete="CASCADE"),
+        nullable=False, index=True,
+    )
+    stage_id = Column(
+        Integer, ForeignKey("mes_production_stages.id"),
+        nullable=False, index=True,
+    )
+    step_order = Column(Integer, nullable=False)
+    department = Column(String, nullable=True)
+    responsible_role = Column(String, nullable=True)
+    estimated_minutes = Column(Integer, nullable=True)
+    required_parts_count = Column(Integer, default=0, nullable=False)
+    instructions = Column(Text, default="")
+    is_required = Column(Boolean, default=True, nullable=False)
+
+    library = relationship("MesRouteLibrary", back_populates="steps")
+    stage = relationship("MesProductionStage")
+
+
 class MesProductDrawing(Base):
     __tablename__ = "mes_product_drawings"
 
@@ -2003,6 +2331,9 @@ class MesProductionJob(Base):
     created_at = Column(DateTime, default=utcnow)
     updated_at = Column(DateTime, default=utcnow, onupdate=utcnow)
     created_by = Column(String, nullable=False)
+    updated_by = Column(String(100), nullable=True)
+    deleted_at = Column(DateTime, nullable=True, index=True)
+    deleted_by = Column(String(100), nullable=True)
     project_id = Column(Integer, ForeignKey("production_projects.id"), nullable=True, index=True)
     project_line_id = Column(Integer, ForeignKey("production_project_lines.id"), nullable=True, index=True)
     project_release_snapshot_id = Column(Integer, ForeignKey("project_release_snapshots.id"), nullable=True, index=True)
@@ -2018,11 +2349,22 @@ class MesProductionJob(Base):
         cascade="all, delete-orphan",
         order_by="MesJobYigishLine.sort_order",
     )
+    laminate_tasks = relationship(
+        "MesJobLaminateTask",
+        back_populates="job",
+        cascade="all, delete-orphan",
+    )
     route_steps = relationship(
         "MesJobRouteStep",
         back_populates="job",
         cascade="all, delete-orphan",
         order_by="MesJobRouteStep.step_order",
+    )
+    part_route_steps = relationship(
+        "MesJobPartRouteStep",
+        back_populates="job",
+        cascade="all, delete-orphan",
+        order_by="MesJobPartRouteStep.step_order",
     )
     packages = relationship(
         "MesJobPackage",
@@ -2051,6 +2393,20 @@ class MesJobBomLine(Base):
     id = Column(Integer, primary_key=True, index=True)
     job_id = Column(Integer, ForeignKey("mes_production_jobs.id"), index=True, nullable=False)
     source_bom_line_id = Column(Integer, ForeignKey("mes_bom_lines.id"), nullable=True)
+    source_yigish_line_id = Column(
+        Integer,
+        ForeignKey("mes_yigish_lines.id"),
+        nullable=True,
+        index=True,
+    )
+    source_template_id = Column(
+        Integer,
+        ForeignKey("mes_product_templates.id"),
+        nullable=True,
+        index=True,
+    )
+    source_template_code = Column(String, nullable=True)
+    source_template_name = Column(String, nullable=True)
     part_id = Column(Integer, ForeignKey("mes_product_parts.id"), index=True, nullable=False)
     part_number = Column(String, nullable=False)
     part_name = Column(String, nullable=False)
@@ -2106,6 +2462,13 @@ class MesJobYigishLine(Base):
         index=True,
         nullable=True,
     )
+    item_type = Column(String(32), nullable=True, default="part")
+    usage_type = Column(String(32), nullable=True, default="standard")
+    length_mm = Column(Float, nullable=True)
+    width_mm = Column(Float, nullable=True)
+    thickness_mm = Column(Float, nullable=True)
+    custom_code = Column(String(100), nullable=True)
+    custom_name = Column(String(255), nullable=True)
     part_number = Column(String, nullable=False)
     part_name = Column(String, nullable=False)
     unit = Column(String, default="dona")
@@ -2131,14 +2494,35 @@ class MesJobYigishLine(Base):
 class MesJobYigishAccessory(Base):
     __tablename__ = "mes_job_yigish_accessories"
     __table_args__ = (
-        CheckConstraint("quantity_per_detail > 0", name="ck_mes_job_yigish_accessory_quantity_positive"),
-        CheckConstraint("allocated_quantity >= 0", name="ck_mes_job_yigish_accessory_allocated_nonnegative"),
+        CheckConstraint(
+            "quantity_per_detail > 0",
+            name="ck_mes_job_yigish_accessory_quantity_positive",
+        ),
+        CheckConstraint(
+            "allocated_quantity >= 0",
+            name="ck_mes_job_yigish_accessory_allocated_nonnegative",
+        ),
     )
 
     id = Column(Integer, primary_key=True, index=True)
-    job_yigish_line_id = Column(Integer, ForeignKey("mes_job_yigish_lines.id", ondelete="CASCADE"), nullable=False, index=True)
-    source_accessory_id = Column(Integer, ForeignKey("mes_yigish_accessories.id"), nullable=True, index=True)
-    material_id = Column(Integer, ForeignKey("materials.id"), nullable=False, index=True)
+    job_yigish_line_id = Column(
+        Integer,
+        ForeignKey("mes_job_yigish_lines.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    source_accessory_id = Column(
+        Integer,
+        ForeignKey("mes_yigish_accessories.id"),
+        nullable=True,
+        index=True,
+    )
+    material_id = Column(
+        Integer,
+        ForeignKey("materials.id"),
+        nullable=False,
+        index=True,
+    )
     material_code = Column(String(100), nullable=True)
     material_name = Column(String(255), nullable=False)
     unit = Column(String(32), nullable=False, default="dona")
@@ -2147,8 +2531,56 @@ class MesJobYigishAccessory(Base):
     sort_order = Column(Integer, nullable=False, default=0)
     created_at = Column(DateTime, nullable=False, default=utcnow)
 
-    job_yigish_line = relationship("MesJobYigishLine", back_populates="accessories")
+    job_yigish_line = relationship(
+        "MesJobYigishLine", back_populates="accessories"
+    )
     material = relationship("Material")
+
+
+class MesJobLaminateTask(Base):
+    __tablename__ = "mes_job_laminate_tasks"
+    __table_args__ = (
+        UniqueConstraint("job_id", name="uq_mes_job_laminate_task_job"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    job_id = Column(Integer, ForeignKey("mes_production_jobs.id", ondelete="CASCADE"), nullable=False, index=True)
+    status = Column(String(24), default="pending", nullable=False, index=True)
+    brigade_id = Column(Integer, ForeignKey("mes_terminal_brigades.id"), nullable=True, index=True)
+    accepted_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True, index=True)
+    accepted_at = Column(DateTime, nullable=True)
+    started_at = Column(DateTime, nullable=True)
+    completed_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=utcnow, nullable=False)
+    updated_at = Column(DateTime, default=utcnow, onupdate=utcnow, nullable=False)
+
+    job = relationship("MesProductionJob", back_populates="laminate_tasks")
+    brigade = relationship("MesTerminalBrigade")
+    accepted_by_user = relationship("User")
+    lines = relationship(
+        "MesJobLaminateLine",
+        back_populates="task",
+        cascade="all, delete-orphan",
+        order_by="MesJobLaminateLine.id",
+    )
+
+
+class MesJobLaminateLine(Base):
+    __tablename__ = "mes_job_laminate_lines"
+    __table_args__ = (
+        UniqueConstraint("task_id", "source_yigish_line_id", name="uq_mes_laminate_task_source_line"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    task_id = Column(Integer, ForeignKey("mes_job_laminate_tasks.id", ondelete="CASCADE"), nullable=False, index=True)
+    source_yigish_line_id = Column(Integer, ForeignKey("mes_job_yigish_lines.id"), nullable=False, index=True)
+    completed_quantity = Column(Float, default=0.0, nullable=False)
+    rejected_quantity = Column(Float, default=0.0, nullable=False)
+    notes = Column(Text, default="", nullable=False)
+    updated_at = Column(DateTime, default=utcnow, onupdate=utcnow, nullable=False)
+
+    task = relationship("MesJobLaminateTask", back_populates="lines")
+    source_line = relationship("MesJobYigishLine")
 
 
 class MesJobRouteStep(Base):
@@ -2195,6 +2627,285 @@ class MesJobRouteStep(Base):
         foreign_keys=[accepted_by_user_id],
     )
     stage = relationship("MesProductionStage")
+
+
+class MesJobPartRouteStep(Base):
+    """Per-detail production route for a project BOM snapshot.
+
+    This is additive. Legacy MesJobRouteStep rows stay the route of older jobs
+    and are never rewritten by this model.
+    """
+
+    __tablename__ = "mes_job_part_route_steps"
+    __table_args__ = (
+        UniqueConstraint(
+            "project_line_bom_snapshot_id",
+            "operation_code",
+            name="uq_part_route_snapshot_operation",
+        ),
+        CheckConstraint(
+            "required_quantity > 0",
+            name="ck_part_route_required_positive",
+        ),
+        CheckConstraint(
+            "completed_quantity >= 0 AND completed_quantity <= required_quantity",
+            name="ck_part_route_completed_within_required",
+        ),
+        CheckConstraint(
+            "transferred_to_assembly_quantity >= 0 AND transferred_to_assembly_quantity <= required_quantity",
+            name="ck_part_route_transferred_within_required",
+        ),
+        CheckConstraint("version > 0", name="ck_part_route_version_positive"),
+        CheckConstraint(
+            "execution_source IN ('route', 'laminate_task')",
+            name="ck_part_route_execution_source",
+        ),
+        CheckConstraint(
+            "run_status IN ('pending', 'in_progress', 'paused', 'completed')",
+            name="ck_part_route_run_status",
+        ),
+        CheckConstraint("defect_quantity >= 0", name="ck_part_route_defect_nonnegative"),
+        CheckConstraint("rework_quantity >= 0", name="ck_part_route_rework_nonnegative"),
+        CheckConstraint("active_seconds >= 0", name="ck_part_route_active_seconds"),
+        CheckConstraint(
+            "standard_minutes IS NULL OR standard_minutes >= 0",
+            name="ck_part_route_standard_minutes",
+        ),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    job_id = Column(
+        Integer,
+        ForeignKey("mes_production_jobs.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    project_id = Column(
+        Integer,
+        ForeignKey("production_projects.id"),
+        nullable=False,
+        index=True,
+    )
+    project_line_id = Column(
+        Integer,
+        ForeignKey("production_project_lines.id"),
+        nullable=False,
+        index=True,
+    )
+    project_line_bom_snapshot_id = Column(
+        Integer,
+        ForeignKey("project_line_bom_snapshots.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    part_id = Column(
+        Integer,
+        ForeignKey("mes_product_parts.id"),
+        nullable=True,
+        index=True,
+    )
+    job_yigish_line_id = Column(
+        Integer,
+        ForeignKey("mes_job_yigish_lines.id"),
+        nullable=True,
+        index=True,
+    )
+    operation_code = Column(String(16), nullable=False, index=True)
+    route_family = Column(String(32), nullable=False)
+    stage_id = Column(
+        Integer,
+        ForeignKey("mes_production_stages.id"),
+        nullable=True,
+        index=True,
+    )
+    stage_name = Column(String(64), nullable=False)
+    step_order = Column(Integer, nullable=False)
+    required_quantity = Column(Float, nullable=False)
+    completed_quantity = Column(Float, nullable=False, default=0.0)
+    transferred_to_assembly_quantity = Column(Float, nullable=False, default=0.0)
+    is_required = Column(Boolean, nullable=False, default=True)
+    execution_source = Column(String(32), nullable=False, default="route")
+    standard_minutes = Column(Integer, nullable=True)
+    run_status = Column(String(16), nullable=False, default="pending")
+    started_at = Column(DateTime, nullable=True)
+    paused_at = Column(DateTime, nullable=True)
+    resumed_at = Column(DateTime, nullable=True)
+    finished_at = Column(DateTime, nullable=True)
+    active_seconds = Column(Integer, nullable=False, default=0)
+    defect_quantity = Column(Float, nullable=False, default=0.0)
+    rework_quantity = Column(Float, nullable=False, default=0.0)
+    version = Column(Integer, nullable=False, default=1)
+    created_at = Column(DateTime, default=utcnow, nullable=False)
+    updated_at = Column(DateTime, default=utcnow, onupdate=utcnow, nullable=False)
+
+    job = relationship("MesProductionJob", back_populates="part_route_steps")
+    bom_snapshot = relationship("ProjectLineBomSnapshot", back_populates="part_route_steps")
+    part = relationship("MesProductPart")
+    job_yigish_line = relationship("MesJobYigishLine")
+    stage = relationship("MesProductionStage")
+    predecessors = relationship(
+        "MesJobPartRouteDependency",
+        foreign_keys="MesJobPartRouteDependency.step_id",
+        back_populates="step",
+        cascade="all, delete-orphan",
+    )
+
+
+class MesJobPartRouteDependency(Base):
+    """Directed predecessor link. One operation may depend on several earlier ones."""
+
+    __tablename__ = "mes_job_part_route_dependencies"
+    __table_args__ = (
+        UniqueConstraint(
+            "step_id",
+            "predecessor_step_id",
+            name="uq_part_route_dependency_pair",
+        ),
+        CheckConstraint(
+            "step_id != predecessor_step_id",
+            name="ck_part_route_dependency_not_self",
+        ),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    step_id = Column(
+        Integer,
+        ForeignKey("mes_job_part_route_steps.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    predecessor_step_id = Column(
+        Integer,
+        ForeignKey("mes_job_part_route_steps.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+
+    step = relationship(
+        "MesJobPartRouteStep",
+        foreign_keys=[step_id],
+        back_populates="predecessors",
+    )
+    predecessor = relationship(
+        "MesJobPartRouteStep",
+        foreign_keys=[predecessor_step_id],
+    )
+
+
+class AssemblyGatePolicy(Base):
+    """Administrator assembly gate for one project, optionally overridden per job."""
+
+    __tablename__ = "assembly_gate_policies"
+    __table_args__ = (
+        CheckConstraint(
+            "mode IN ('FULL_ONLY', 'PARTIAL_ALLOWED', 'BLOCKED')",
+            name="ck_assembly_gate_mode",
+        ),
+        CheckConstraint(
+            "minimum_quantity IS NULL OR minimum_quantity >= 0",
+            name="ck_assembly_gate_minimum_quantity",
+        ),
+        CheckConstraint(
+            "minimum_percent IS NULL OR (minimum_percent >= 0 AND minimum_percent <= 100)",
+            name="ck_assembly_gate_minimum_percent",
+        ),
+        CheckConstraint("version > 0", name="ck_assembly_gate_version_positive"),
+        Index(
+            "uq_assembly_gate_project_scope",
+            "project_id",
+            unique=True,
+            sqlite_where=text("job_id IS NULL"),
+            postgresql_where=text("job_id IS NULL"),
+        ),
+        Index(
+            "uq_assembly_gate_job_scope",
+            "project_id",
+            "job_id",
+            unique=True,
+            sqlite_where=text("job_id IS NOT NULL"),
+            postgresql_where=text("job_id IS NOT NULL"),
+        ),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    project_id = Column(
+        Integer,
+        ForeignKey("production_projects.id"),
+        nullable=False,
+        index=True,
+    )
+    job_id = Column(
+        Integer,
+        ForeignKey("mes_production_jobs.id"),
+        nullable=True,
+        index=True,
+    )
+    mode = Column(String(32), nullable=False, default="FULL_ONLY")
+    minimum_quantity = Column(Float, nullable=True)
+    minimum_percent = Column(Float, nullable=True)
+    version = Column(Integer, nullable=False, default=1)
+    updated_by = Column(String(100), nullable=False)
+    updated_at = Column(DateTime, default=utcnow, onupdate=utcnow, nullable=False)
+    created_at = Column(DateTime, default=utcnow, nullable=False)
+
+    project = relationship("ProductionProject")
+    job = relationship("MesProductionJob")
+
+
+class AssemblyGateAudit(Base):
+    __tablename__ = "assembly_gate_audits"
+
+    id = Column(Integer, primary_key=True, index=True)
+    policy_id = Column(
+        Integer,
+        ForeignKey("assembly_gate_policies.id"),
+        nullable=False,
+        index=True,
+    )
+    project_id = Column(Integer, ForeignKey("production_projects.id"), nullable=False, index=True)
+    job_id = Column(Integer, ForeignKey("mes_production_jobs.id"), nullable=True, index=True)
+    old_mode = Column(String(32), nullable=True)
+    new_mode = Column(String(32), nullable=False)
+    old_minimum_quantity = Column(Float, nullable=True)
+    new_minimum_quantity = Column(Float, nullable=True)
+    old_minimum_percent = Column(Float, nullable=True)
+    new_minimum_percent = Column(Float, nullable=True)
+    changed_by = Column(String(100), nullable=False)
+    note = Column(Text, default="", nullable=False)
+    changed_at = Column(DateTime, default=utcnow, nullable=False)
+
+    policy = relationship("AssemblyGatePolicy")
+
+
+class AssemblyGateTransfer(Base):
+    """Quantity already handed to assembly. A replay of the same key is a no-op."""
+
+    __tablename__ = "assembly_gate_transfers"
+    __table_args__ = (
+        UniqueConstraint("idempotency_key", name="uq_assembly_gate_transfer_key"),
+        CheckConstraint("quantity > 0", name="ck_assembly_gate_transfer_positive"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    project_id = Column(Integer, ForeignKey("production_projects.id"), nullable=False, index=True)
+    job_id = Column(Integer, ForeignKey("mes_production_jobs.id"), nullable=False, index=True)
+    project_line_bom_snapshot_id = Column(
+        Integer,
+        ForeignKey("project_line_bom_snapshots.id"),
+        nullable=False,
+        index=True,
+    )
+    part_route_step_id = Column(
+        Integer,
+        ForeignKey("mes_job_part_route_steps.id"),
+        nullable=False,
+        index=True,
+    )
+    quantity = Column(Float, nullable=False)
+    mode_at_transfer = Column(String(32), nullable=False)
+    idempotency_key = Column(String(160), nullable=False)
+    created_by = Column(String(100), nullable=False)
+    created_at = Column(DateTime, default=utcnow, nullable=False)
 
 
 class MesQcRejectionReason(Base):
@@ -2331,16 +3042,42 @@ class ProductPassportDetail(Base):
     __tablename__ = "product_passport_details"
     __table_args__ = (
         UniqueConstraint("detail_qr_id", name="uq_product_passport_detail_qr"),
+        UniqueConstraint(
+            "passport_id",
+            "bom_line_id",
+            "slot_index",
+            name="uq_product_passport_detail_slot",
+        ),
     )
 
     id = Column(Integer, primary_key=True, index=True)
-    passport_id = Column(Integer, ForeignKey("product_passports.id", ondelete="CASCADE"), nullable=False, index=True)
-    detail_qr_id = Column(Integer, ForeignKey("mes_detail_qrs.id", ondelete="CASCADE"), nullable=False, index=True)
+    passport_id = Column(
+        Integer,
+        ForeignKey("product_passports.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    detail_qr_id = Column(
+        Integer,
+        ForeignKey("mes_detail_qrs.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    bom_line_id = Column(
+        Integer,
+        ForeignKey("mes_job_bom_lines.id"),
+        nullable=True,
+        index=True,
+    )
+    finished_unit_index = Column(Integer, nullable=True)
+    slot_index = Column(Integer, nullable=True)
+    source = Column(String(16), nullable=True)
     created_at = Column(DateTime, default=utcnow, nullable=False)
     created_by = Column(String(100), nullable=False, default="")
 
     passport = relationship("ProductPassport", back_populates="detail_links")
     detail_qr = relationship("MesDetailQR")
+    bom_line = relationship("MesJobBomLine")
 
 
 class PrintJob(Base):
@@ -3297,6 +4034,40 @@ class GpsAlertState(Base):
     updated_at = Column(DateTime, nullable=True)
 
 
+class MesGpsAlertState(Base):
+    """GPS safety and Telegram alert state for canonical MES vehicles."""
+
+    __tablename__ = "mes_gps_alert_states"
+
+    vehicle_id = Column(
+        Integer,
+        ForeignKey("mes_vehicles.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    speed_limit_kmh = Column(Float, nullable=False, default=80.0)
+    overspeed_telegram_alert_sent = Column(Integer, nullable=False, default=0)
+    geofence_enabled = Column(Integer, nullable=False, default=0)
+    geofence_latitude = Column(Float, nullable=True)
+    geofence_longitude = Column(Float, nullable=True)
+    geofence_radius_m = Column(Float, nullable=True)
+    geofence_telegram_alert_sent = Column(Integer, nullable=False, default=0)
+
+    # Persistent GPS alert lifecycle and repeat timestamps
+    overspeed_last_sent_at = Column(DateTime, nullable=True)
+    stopped_since_at = Column(DateTime, nullable=True)
+    stopped_last_sent_at = Column(DateTime, nullable=True)
+    signal_lost_since_at = Column(DateTime, nullable=True)
+    signal_lost_last_sent_at = Column(DateTime, nullable=True)
+    offline_since_at = Column(DateTime, nullable=True)
+    offline_last_sent_at = Column(DateTime, nullable=True)
+    signal_lost_active = Column(Integer, nullable=False, default=0)
+    offline_active = Column(Integer, nullable=False, default=0)
+
+    updated_at = Column(DateTime, nullable=True)
+
+    vehicle = relationship("MesVehicle")
+
+
 # --- Logistics (finished goods warehouse + loading shipments) ---
 
 FINISHED_PRODUCT_STATUSES = ("Available", "Reserved", "Loaded", "Delivered")
@@ -3407,17 +4178,37 @@ class MesDetailQR(Base):
 
     __tablename__ = "mes_detail_qrs"
     __table_args__ = (
-        UniqueConstraint("bom_line_id", "unit_index", name="uq_mes_detail_qr_bom_unit"),
+        UniqueConstraint(
+            "bom_line_id", "source", "unit_index",
+            name="uq_mes_detail_qr_bom_source_unit",
+        ),
         CheckConstraint("unit_index > 0", name="ck_mes_detail_qr_unit_positive"),
+        CheckConstraint(
+            "source IN ('production', 'warehouse')",
+            name="ck_mes_detail_qr_source",
+        ),
     )
 
     id = Column(Integer, primary_key=True, index=True)
-    job_id = Column(Integer, ForeignKey("mes_production_jobs.id"), nullable=False, index=True)
-    bom_line_id = Column(Integer, ForeignKey("mes_job_bom_lines.id"), nullable=False, index=True)
-    part_id = Column(Integer, ForeignKey("mes_product_parts.id"), nullable=False, index=True)
-    first_stage_id = Column(Integer, ForeignKey("mes_production_stages.id"), nullable=True, index=True)
+    job_id = Column(
+        Integer, ForeignKey("mes_production_jobs.id"),
+        nullable=False, index=True,
+    )
+    bom_line_id = Column(
+        Integer, ForeignKey("mes_job_bom_lines.id"),
+        nullable=False, index=True,
+    )
+    part_id = Column(
+        Integer, ForeignKey("mes_product_parts.id"),
+        nullable=False, index=True,
+    )
+    first_stage_id = Column(
+        Integer, ForeignKey("mes_production_stages.id"),
+        nullable=True, index=True,
+    )
     first_stage_name = Column(String(120), default="", nullable=False)
     unit_index = Column(Integer, nullable=False)
+    source = Column(String(16), default="production", nullable=False, index=True)
     serial_number = Column(String(64), unique=True, nullable=False, index=True)
     qr_token = Column(String(80), unique=True, nullable=False, index=True)
     qr_data = Column(Text, default="", nullable=False)
@@ -3435,12 +4226,23 @@ class DetailPrintJob(Base):
 
     __tablename__ = "detail_print_jobs"
     __table_args__ = (
-        UniqueConstraint("detail_qr_id", name="uq_detail_print_job_qr"),
-        CheckConstraint("status IN ('pending', 'printing', 'completed', 'failed')", name="ck_detail_print_job_status"),
+        UniqueConstraint(
+            "detail_qr_id",
+            name="uq_detail_print_job_qr",
+        ),
+        CheckConstraint(
+            "status IN ('pending', 'printing', 'completed', 'failed')",
+            name="ck_detail_print_job_status",
+        ),
     )
 
     id = Column(Integer, primary_key=True, index=True)
-    detail_qr_id = Column(Integer, ForeignKey("mes_detail_qrs.id", ondelete="CASCADE"), nullable=False, index=True)
+    detail_qr_id = Column(
+        Integer,
+        ForeignKey("mes_detail_qrs.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
     printer_name = Column(String(180), default="", nullable=False, index=True)
     status = Column(String(24), default="pending", nullable=False, index=True)
     created_at = Column(DateTime, default=utcnow, nullable=False)
@@ -3450,4 +4252,3 @@ class DetailPrintJob(Base):
     error_message = Column(Text, default="", nullable=False)
 
     detail_qr = relationship("MesDetailQR")
-

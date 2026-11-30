@@ -3,21 +3,28 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy import text
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from auth.deps import get_current_user
 from database import get_db
 from models import (
+    MesDispatchLine,
     MesBomLine,
     MesYigishLine,
+    MesYigishAccessory,
     Material,
     MesProductCategory,
     MesProductDrawing,
     MesProductPart,
     MesProductTemplate,
+    MesTemplateImage,
+    MesTemplateLink,
     MesProductionRoute,
     MesProductionStage,
     MesRouteStep,
+    MesRouteLibrary,
+    MesRouteLibraryStep,
     User,
 )
 from services.audit import log_action
@@ -36,6 +43,12 @@ from services.mes_bom import (
     serialize_bom,
     serialize_bom_line,
     validate_required_quantity,
+)
+from services.mes_dispatch import (
+    find_dispatch_line,
+    next_dispatch_sort_order,
+    serialize_dispatch,
+    serialize_dispatch_line,
 )
 from services.mes_yigish import (
     active_yigish_lines,
@@ -82,11 +95,12 @@ class CategoryUpdate(BaseModel):
 
 
 class PartCreate(BaseModel):
-    part_number: str
+    part_number: Optional[str] = None
     name: str
     unit: str = "dona"
     description: str = ""
     material_id: Optional[int] = None
+    template_id: int
 
 
 class PartUpdate(BaseModel):
@@ -95,6 +109,7 @@ class PartUpdate(BaseModel):
     unit: Optional[str] = None
     description: Optional[str] = None
     material_id: Optional[int] = None
+    template_id: Optional[int] = None
     is_active: Optional[bool] = None
 
 
@@ -130,6 +145,22 @@ class TemplateDuplicate(BaseModel):
     code: str
 
 
+class TemplateImageZoomUpdate(BaseModel):
+    zoom: float = Field(..., ge=0.5, le=5.0)
+
+
+class TemplateLinkCreate(BaseModel):
+    child_template_id: int
+    required_quantity: float = Field(1.0, gt=0)
+    sort_order: Optional[int] = None
+
+
+class TemplateLinkUpdate(BaseModel):
+    required_quantity: Optional[float] = Field(None, gt=0)
+    sort_order: Optional[int] = None
+    is_active: Optional[bool] = None
+
+
 class BomLineCreate(BaseModel):
     part_id: int
     required_quantity: float = Field(..., gt=0)
@@ -163,6 +194,14 @@ class BomReorder(BaseModel):
 class YigishLineCreate(BaseModel):
     part_id: Optional[int] = None
     material_id: Optional[int] = None
+    item_type: Optional[str] = None
+    usage_type: str = "standard"
+    length_mm: Optional[float] = Field(None, gt=0)
+    width_mm: Optional[float] = Field(None, gt=0)
+    thickness_mm: Optional[float] = Field(None, gt=0)
+    custom_code: Optional[str] = None
+    custom_name: Optional[str] = None
+    unit: Optional[str] = None
     required_quantity: float = Field(..., gt=0)
     notes: str = ""
     sort_order: Optional[int] = None
@@ -170,8 +209,29 @@ class YigishLineCreate(BaseModel):
 
 class YigishLineUpdate(BaseModel):
     required_quantity: Optional[float] = Field(None, gt=0)
+    usage_type: Optional[str] = None
+    length_mm: Optional[float] = Field(None, gt=0)
+    width_mm: Optional[float] = Field(None, gt=0)
+    thickness_mm: Optional[float] = Field(None, gt=0)
+    custom_code: Optional[str] = None
+    custom_name: Optional[str] = None
+    unit: Optional[str] = None
     notes: Optional[str] = None
     sort_order: Optional[int] = None
+
+
+class YigishAccessoryCreate(BaseModel):
+    material_id: int
+    quantity_per_detail: float = Field(..., gt=0)
+    unit: Optional[str] = None
+    sort_order: Optional[int] = None
+
+
+class YigishAccessoryUpdate(BaseModel):
+    quantity_per_detail: Optional[float] = Field(None, gt=0)
+    unit: Optional[str] = None
+    sort_order: Optional[int] = None
+    is_active: Optional[bool] = None
 
 
 class YigishReorderItem(BaseModel):
@@ -181,6 +241,29 @@ class YigishReorderItem(BaseModel):
 
 class YigishReorder(BaseModel):
     lines: list[YigishReorderItem]
+
+
+class DispatchLineCreate(BaseModel):
+    part_id: Optional[int] = None
+    material_id: Optional[int] = None
+    required_quantity: float = Field(..., gt=0)
+    notes: str = ""
+    sort_order: Optional[int] = None
+
+
+class DispatchLineUpdate(BaseModel):
+    required_quantity: Optional[float] = Field(None, gt=0)
+    notes: Optional[str] = None
+    sort_order: Optional[int] = None
+
+
+class DispatchReorderItem(BaseModel):
+    id: int
+    sort_order: int
+
+
+class DispatchReorder(BaseModel):
+    lines: list[DispatchReorderItem]
 
 
 class StageCreate(BaseModel):
@@ -202,6 +285,11 @@ class RouteCreate(BaseModel):
     name: str
     version: int = 1
     is_default: bool = False
+
+
+class RouteLibraryCreate(BaseModel):
+    name: str
+    description: str = ""
 
 
 class RouteUpdate(BaseModel):
@@ -346,6 +434,9 @@ def _serialize_part(part: MesProductPart) -> dict:
         "unit": part.unit,
         "description": part.description or "",
         "material_id": part.material_id,
+        "template_id": part.template_id,
+        "template_code": part.main_template.code if part.main_template else None,
+        "template_name": part.main_template.name if part.main_template else None,
         "is_active": bool(part.is_active),
         "deleted_at": part.deleted_at,
         "created_at": part.created_at,
@@ -569,6 +660,23 @@ def get_part(
     return _serialize_part(part)
 
 
+def _next_generated_part_number(db: Session) -> str:
+    # PostgreSQL sequence is concurrency-safe. Also skip any legacy collision.
+    for _ in range(100):
+        number = db.execute(
+            text("SELECT nextval('mes_product_part_number_seq')")
+        ).scalar()
+        candidate = f"K{int(number):05d}"
+        exists = (
+            db.query(MesProductPart.id)
+            .filter(MesProductPart.part_number == candidate)
+            .first()
+        )
+        if not exists:
+            return candidate
+    raise HTTPException(status_code=500, detail="Could not generate a unique part code")
+
+
 @router.post("/parts")
 def create_part(
     data: PartCreate,
@@ -576,38 +684,65 @@ def create_part(
     user: User = Depends(get_current_user),
 ):
     _require(db, user, "mes_edit")
-    part_number = _normalize_part_number(data.part_number)
     name = (data.name or "").strip()
-    if not part_number:
-        raise HTTPException(status_code=400, detail="Part number required")
     if not name:
         raise HTTPException(status_code=400, detail="Part name required")
 
-    existing = (
-        db.query(MesProductPart)
+    template = (
+        db.query(MesProductTemplate)
         .filter(
-            MesProductPart.part_number == part_number,
-            MesProductPart.is_active.is_(True),
-            MesProductPart.deleted_at.is_(None),
+            MesProductTemplate.id == data.template_id,
+            MesProductTemplate.is_active.is_(True),
+            MesProductTemplate.deleted_at.is_(None),
         )
         .first()
     )
-    if existing:
-        raise HTTPException(status_code=400, detail="Part number already exists")
+    if not template:
+        raise HTTPException(status_code=400, detail="Active product template not found")
 
-    part = MesProductPart(
-        part_number=part_number,
-        name=name,
-        unit=(data.unit or "dona").strip() or "dona",
-        description=data.description or "",
-        material_id=data.material_id,
-        created_by=user.username,
-    )
-    db.add(part)
-    log_action(db, user.username, "create", "mes_part", details=part_number)
-    db.commit()
-    db.refresh(part)
-    return _serialize_part(part)
+    part_number = _next_generated_part_number(db)
+    try:
+        part = MesProductPart(
+            part_number=part_number,
+            name=name,
+            unit=(data.unit or "dona").strip() or "dona",
+            description=data.description or "",
+            material_id=data.material_id,
+            template_id=template.id,
+            created_by=user.username,
+        )
+        db.add(part)
+        db.flush()
+
+        # Automatically add the newly created part to its template BOM.
+        bom_line = MesBomLine(
+            template_id=template.id,
+            part_id=part.id,
+            required_quantity=1.0,
+            produced_quantity=0,
+            accepted_quantity=0,
+            rejected_quantity=0,
+            unit=part.unit,
+            sort_order=next_sort_order(db, template.id),
+        )
+        db.add(bom_line)
+
+        log_action(db, user.username, "create", "mes_part", details=part_number)
+        log_action(
+            db,
+            user.username,
+            "create",
+            "mes_bom_line",
+            template.id,
+            f"part {part.part_number}; automatic",
+        )
+
+        db.commit()
+        db.refresh(part)
+        return _serialize_part(part)
+    except Exception:
+        db.rollback()
+        raise
 
 
 @router.put("/parts/{part_id}")
@@ -626,24 +761,6 @@ def update_part(
     if not part:
         raise HTTPException(status_code=404, detail="Part not found")
 
-    if data.part_number is not None:
-        part_number = _normalize_part_number(data.part_number)
-        if not part_number:
-            raise HTTPException(status_code=400, detail="Part number required")
-        clash = (
-            db.query(MesProductPart)
-            .filter(
-                MesProductPart.part_number == part_number,
-                MesProductPart.id != part_id,
-                MesProductPart.is_active.is_(True),
-                MesProductPart.deleted_at.is_(None),
-            )
-            .first()
-        )
-        if clash:
-            raise HTTPException(status_code=400, detail="Part number already exists")
-        part.part_number = part_number
-
     if data.name is not None:
         name = data.name.strip()
         if not name:
@@ -655,6 +772,19 @@ def update_part(
         part.description = data.description
     if data.material_id is not None:
         part.material_id = data.material_id
+    if data.template_id is not None:
+        template = (
+            db.query(MesProductTemplate)
+            .filter(
+                MesProductTemplate.id == data.template_id,
+                MesProductTemplate.is_active.is_(True),
+                MesProductTemplate.deleted_at.is_(None),
+            )
+            .first()
+        )
+        if not template:
+            raise HTTPException(status_code=400, detail="Active product template not found")
+        part.template_id = template.id
     if data.is_active is not None:
         part.is_active = bool(data.is_active)
         if part.is_active:
@@ -709,14 +839,10 @@ def list_templates(
         db.query(MesProductTemplate)
         .options(
             joinedload(MesProductTemplate.category),
-            joinedload(MesProductTemplate.bom_lines).joinedload(MesBomLine.part),
-            joinedload(MesProductTemplate.routes)
-            .joinedload(MesProductionRoute.steps)
-            .joinedload(MesRouteStep.stage),
-            joinedload(MesProductTemplate.default_route)
-            .joinedload(MesProductionRoute.steps)
-            .joinedload(MesRouteStep.stage),
-            joinedload(MesProductTemplate.drawings),
+            selectinload(MesProductTemplate.bom_lines),
+            selectinload(MesProductTemplate.routes)
+            .selectinload(MesProductionRoute.steps),
+            selectinload(MesProductTemplate.drawings),
         )
         .filter(MesProductTemplate.deleted_at.is_(None))
         .order_by(MesProductTemplate.code)
@@ -731,7 +857,91 @@ def list_templates(
             MesProductTemplate.code.ilike(term) | MesProductTemplate.name.ilike(term)
         )
     templates = query.all()
-    return {"templates": [serialize_template(t) for t in templates]}
+    template_ids = [t.id for t in templates]
+
+    serialized = [serialize_template(t) for t in templates]
+
+    primary_zoom_rows = (
+        db.query(MesTemplateImage.template_id, MesTemplateImage.zoom)
+        .filter(
+            MesTemplateImage.template_id.in_(template_ids),
+            MesTemplateImage.is_primary.is_(True),
+        )
+        .all()
+        if template_ids else []
+    )
+    image_zoom_by_template = {
+        template_id: float(zoom or 1.0)
+        for template_id, zoom in primary_zoom_rows
+    }
+    for item in serialized:
+        item["image_zoom"] = image_zoom_by_template.get(item["id"], 1.0)
+
+    # Load all active parent/child links in one query (avoid N+1).
+    links_by_template = {template_id: {
+        "parent_templates": [],
+        "child_templates": [],
+    } for template_id in template_ids}
+
+    if template_ids:
+        template_links = (
+            db.query(MesTemplateLink)
+            .options(
+                joinedload(MesTemplateLink.parent_template),
+                joinedload(MesTemplateLink.child_template),
+            )
+            .filter(
+                MesTemplateLink.is_active.is_(True),
+                (
+                    MesTemplateLink.parent_template_id.in_(template_ids)
+                    | MesTemplateLink.child_template_id.in_(template_ids)
+                ),
+            )
+            .order_by(MesTemplateLink.sort_order, MesTemplateLink.id)
+            .all()
+        )
+
+        for link in template_links:
+            parent = link.parent_template
+            child = link.child_template
+
+            if parent and link.parent_template_id in links_by_template:
+                links_by_template[link.parent_template_id]["child_templates"].append({
+                    "id": child.id if child else link.child_template_id,
+                    "code": child.code if child else None,
+                    "name": child.name if child else None,
+                    "required_quantity": float(link.required_quantity or 0),
+                    "is_active": bool(child.is_active) if child else False,
+                })
+
+            if child and link.child_template_id in links_by_template:
+                links_by_template[link.child_template_id]["parent_templates"].append({
+                    "id": parent.id if parent else link.parent_template_id,
+                    "code": parent.code if parent else None,
+                    "name": parent.name if parent else None,
+                    "required_quantity": float(link.required_quantity or 0),
+                    "is_active": bool(parent.is_active) if parent else False,
+                })
+
+    for item in serialized:
+        relation = links_by_template[item["id"]]
+        parents = relation["parent_templates"]
+        children = relation["child_templates"]
+
+        item["parent_templates"] = parents
+        item["child_templates"] = children
+        item["parent_template_count"] = len(parents)
+        item["child_template_count"] = len(children)
+        item["is_linked_template"] = bool(parents)
+        item["is_parent_template"] = bool(children)
+        item["template_relation"] = (
+            "parent_and_linked" if parents and children
+            else "linked" if parents
+            else "parent" if children
+            else "standalone"
+        )
+
+    return {"templates": serialized}
 
 
 @router.get("/templates/{template_id}")
@@ -743,6 +953,244 @@ def get_template(
     _require(db, user, "mes_view")
     template = _get_active_template(db, template_id)
     return serialize_template(template)
+
+
+
+
+# ---------------------------------------------------------------------------
+# NESTED PRODUCT TEMPLATE LINKS
+# ---------------------------------------------------------------------------
+
+def _template_link_reaches(
+    db: Session,
+    start_id: int,
+    target_id: int,
+    *,
+    exclude_link_id: Optional[int] = None,
+) -> bool:
+    """Return True when following active links from start reaches target."""
+    query = db.query(
+        MesTemplateLink.parent_template_id,
+        MesTemplateLink.child_template_id,
+    ).filter(MesTemplateLink.is_active.is_(True))
+
+    if exclude_link_id is not None:
+        query = query.filter(MesTemplateLink.id != exclude_link_id)
+
+    graph: dict[int, list[int]] = {}
+    for parent_id, child_id in query.all():
+        graph.setdefault(parent_id, []).append(child_id)
+
+    pending = [start_id]
+    visited = set()
+
+    while pending:
+        current = pending.pop()
+        if current == target_id:
+            return True
+        if current in visited:
+            continue
+        visited.add(current)
+        pending.extend(graph.get(current, []))
+
+    return False
+
+
+def _serialize_template_link(link: MesTemplateLink) -> dict:
+    child = link.child_template
+    return {
+        "id": link.id,
+        "parent_template_id": link.parent_template_id,
+        "child_template_id": link.child_template_id,
+        "child_template_code": child.code if child else None,
+        "child_template_name": child.name if child else None,
+        "child_template_is_active": bool(child.is_active) if child else False,
+        "required_quantity": float(link.required_quantity or 0),
+        "sort_order": link.sort_order,
+        "is_active": bool(link.is_active),
+        "created_at": link.created_at,
+        "updated_at": link.updated_at,
+    }
+
+
+@router.get("/templates/{template_id}/links")
+def get_template_links(
+    template_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+    include_inactive: bool = Query(False),
+):
+    _require(db, user, "mes_view")
+    _get_active_template(db, template_id)
+
+    query = (
+        db.query(MesTemplateLink)
+        .options(joinedload(MesTemplateLink.child_template))
+        .filter(MesTemplateLink.parent_template_id == template_id)
+        .order_by(MesTemplateLink.sort_order, MesTemplateLink.id)
+    )
+    if not include_inactive:
+        query = query.filter(MesTemplateLink.is_active.is_(True))
+
+    return {"links": [_serialize_template_link(link) for link in query.all()]}
+
+
+@router.post("/templates/{template_id}/links")
+def add_template_link(
+    template_id: int,
+    data: TemplateLinkCreate,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    _require(db, user, "mes_edit")
+    parent = _get_active_template(db, template_id)
+    child = _get_active_template(db, data.child_template_id)
+
+    if parent.id == child.id:
+        raise HTTPException(status_code=400, detail="Template cannot link to itself")
+
+    if _template_link_reaches(db, child.id, parent.id):
+        raise HTTPException(
+            status_code=400,
+            detail="Template link would create a circular dependency",
+        )
+
+    link = (
+        db.query(MesTemplateLink)
+        .filter(
+            MesTemplateLink.parent_template_id == parent.id,
+            MesTemplateLink.child_template_id == child.id,
+        )
+        .first()
+    )
+
+    if link is None:
+        link = MesTemplateLink(
+            parent_template_id=parent.id,
+            child_template_id=child.id,
+            required_quantity=float(data.required_quantity),
+            sort_order=(
+                data.sort_order
+                if data.sort_order is not None
+                else (
+                    db.query(MesTemplateLink)
+                    .filter(MesTemplateLink.parent_template_id == parent.id)
+                    .count()
+                )
+            ),
+            is_active=True,
+        )
+        db.add(link)
+    else:
+        link.required_quantity = float(data.required_quantity)
+        if data.sort_order is not None:
+            link.sort_order = data.sort_order
+        link.is_active = True
+        link.updated_at = datetime.utcnow()
+
+    db.flush()
+    log_action(
+        db, user.username, "create", "mes_template_link",
+        link.id, f"{parent.code} -> {child.code}",
+    )
+    db.commit()
+    db.refresh(link)
+    return _serialize_template_link(link)
+
+
+@router.put("/templates/{template_id}/links/{link_id}")
+def update_template_link(
+    template_id: int,
+    link_id: int,
+    data: TemplateLinkUpdate,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    _require(db, user, "mes_edit")
+    _get_active_template(db, template_id)
+
+    link = (
+        db.query(MesTemplateLink)
+        .options(joinedload(MesTemplateLink.child_template))
+        .filter(
+            MesTemplateLink.id == link_id,
+            MesTemplateLink.parent_template_id == template_id,
+        )
+        .first()
+    )
+    if not link:
+        raise HTTPException(status_code=404, detail="Template link not found")
+
+    if data.is_active is True:
+        child = link.child_template
+        if (
+            child is None
+            or child.deleted_at is not None
+            or not child.is_active
+        ):
+            raise HTTPException(status_code=400, detail="Linked template is unavailable")
+
+        if _template_link_reaches(
+            db,
+            child.id,
+            template_id,
+            exclude_link_id=link.id,
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail="Template link would create a circular dependency",
+            )
+
+    if data.required_quantity is not None:
+        link.required_quantity = float(data.required_quantity)
+    if data.sort_order is not None:
+        link.sort_order = data.sort_order
+    if data.is_active is not None:
+        link.is_active = data.is_active
+
+    link.updated_at = datetime.utcnow()
+    log_action(
+        db, user.username, "update", "mes_template_link",
+        link.id, f"parent template {template_id}",
+    )
+    db.commit()
+    db.refresh(link)
+    return _serialize_template_link(link)
+
+
+@router.delete("/templates/{template_id}/links/{link_id}")
+def deactivate_template_link(
+    template_id: int,
+    link_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    _require(db, user, "mes_edit")
+    _get_active_template(db, template_id)
+
+    link = (
+        db.query(MesTemplateLink)
+        .filter(
+            MesTemplateLink.id == link_id,
+            MesTemplateLink.parent_template_id == template_id,
+        )
+        .first()
+    )
+    if not link:
+        raise HTTPException(status_code=404, detail="Template link not found")
+
+    link_id_for_log = link.id
+    child_id_for_log = link.child_template_id
+
+    log_action(
+        db, user.username, "delete", "mes_template_link",
+        link_id_for_log,
+        f"parent template {template_id}; child template {child_id_for_log}",
+    )
+    db.delete(link)
+    db.commit()
+    return {"message": "Template link permanently removed"}
+
 
 
 @router.post("/templates")
@@ -889,6 +1337,194 @@ def duplicate_template_endpoint(
     return serialize_template(_get_active_template(db, copy.id))
 
 
+@router.get("/templates/{template_id}/images")
+def get_template_images(
+    template_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    _require(db, user, "mes_view")
+    template = _get_active_template(db, template_id)
+    rows = (
+        db.query(MesTemplateImage)
+        .filter(MesTemplateImage.template_id == template.id)
+        .order_by(MesTemplateImage.sort_order, MesTemplateImage.id)
+        .all()
+    )
+    return {"images": [
+        {
+            "id": row.id,
+            "image_url": row.image_url,
+            "original_name": row.original_name or "",
+            "sort_order": row.sort_order,
+            "is_primary": bool(row.is_primary),
+            "zoom": float(row.zoom or 1.0),
+        }
+        for row in rows
+    ]}
+
+
+@router.post("/templates/{template_id}/images")
+async def upload_template_images(
+    template_id: int,
+    files: list[UploadFile] = File(...),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    _require(db, user, "mes_edit")
+    template = _get_active_template(db, template_id)
+    if not files:
+        raise HTTPException(status_code=400, detail="Rasm tanlanmagan")
+
+    current_count = db.query(MesTemplateImage).filter(
+        MesTemplateImage.template_id == template.id
+    ).count()
+    created = []
+
+    try:
+        for upload in files:
+            content = await upload.read()
+            if not content:
+                continue
+            if len(content) > MAX_TEMPLATE_IMAGE_SIZE:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"{upload.filename}: rasm hajmi 5 MB dan oshmasin",
+                )
+            saved = save_template_image(content, upload.filename)
+            row = MesTemplateImage(
+                template_id=template.id,
+                image_url=saved["url"],
+                original_name=upload.filename or saved["original_filename"],
+                sort_order=current_count + len(created),
+                is_primary=(not template.image_url and current_count == 0 and not created),
+                created_by=user.username,
+            )
+            db.add(row)
+            created.append(row)
+
+        if not created:
+            raise HTTPException(status_code=400, detail="Yaroqli rasm topilmadi")
+
+        db.flush()
+        if not template.image_url:
+            primary = next((r for r in created if r.is_primary), created[0])
+            primary.is_primary = True
+            template.image_url = primary.image_url
+
+        template.updated_at = datetime.utcnow()
+        log_action(
+            db, user.username, "upload", "mes_template_images",
+            template.id, f"{len(created)} ta rasm",
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+
+    return get_template_images(template_id, db, user)
+
+
+@router.put("/templates/{template_id}/images/{image_id}/zoom")
+def update_template_image_zoom(
+    template_id: int,
+    image_id: int,
+    payload: TemplateImageZoomUpdate,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    _require(db, user, "mes_edit")
+    template = _get_active_template(db, template_id)
+    row = db.query(MesTemplateImage).filter(
+        MesTemplateImage.id == image_id,
+        MesTemplateImage.template_id == template.id,
+    ).first()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Rasm topilmadi")
+
+    row.zoom = payload.zoom
+    template.updated_at = datetime.utcnow()
+    log_action(
+        db, user.username, "update_zoom", "mes_template_image",
+        image_id, f"{payload.zoom:.2f}",
+    )
+    db.commit()
+    return {"id": row.id, "zoom": float(row.zoom)}
+
+
+@router.put("/templates/{template_id}/images/{image_id}/primary")
+def set_template_primary_image(
+    template_id: int,
+    image_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    _require(db, user, "mes_edit")
+    template = _get_active_template(db, template_id)
+    rows = db.query(MesTemplateImage).filter(
+        MesTemplateImage.template_id == template.id
+    ).all()
+    selected = next((r for r in rows if r.id == image_id), None)
+    if selected is None:
+        raise HTTPException(status_code=404, detail="Rasm topilmadi")
+
+    for row in rows:
+        row.is_primary = row.id == image_id
+
+    template.image_url = selected.image_url
+    template.updated_at = datetime.utcnow()
+    log_action(
+        db, user.username, "set_primary", "mes_template_image",
+        image_id, template.code,
+    )
+    db.commit()
+    return get_template_images(template_id, db, user)
+
+
+@router.delete("/templates/{template_id}/images/{image_id}")
+def delete_template_image(
+    template_id: int,
+    image_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    _require(db, user, "mes_edit")
+    template = _get_active_template(db, template_id)
+    row = db.query(MesTemplateImage).filter(
+        MesTemplateImage.id == image_id,
+        MesTemplateImage.template_id == template.id,
+    ).first()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Rasm topilmadi")
+
+    was_primary = bool(row.is_primary) or template.image_url == row.image_url
+    db.delete(row)
+    db.flush()
+
+    remaining = (
+        db.query(MesTemplateImage)
+        .filter(MesTemplateImage.template_id == template.id)
+        .order_by(MesTemplateImage.sort_order, MesTemplateImage.id)
+        .all()
+    )
+    if was_primary:
+        for item in remaining:
+            item.is_primary = False
+        if remaining:
+            remaining[0].is_primary = True
+            template.image_url = remaining[0].image_url
+        else:
+            template.image_url = None
+
+    template.updated_at = datetime.utcnow()
+    log_action(
+        db, user.username, "delete", "mes_template_image",
+        image_id, template.code,
+    )
+    db.commit()
+    return get_template_images(template_id, db, user)
+
+
 @router.post("/templates/{template_id}/image")
 async def upload_template_image(
     template_id: int,
@@ -907,6 +1543,19 @@ async def upload_template_image(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     template.image_url = saved["url"]
+    existing = db.query(MesTemplateImage).filter(
+        MesTemplateImage.template_id == template.id
+    ).all()
+    for item in existing:
+        item.is_primary = False
+    db.add(MesTemplateImage(
+        template_id=template.id,
+        image_url=saved["url"],
+        original_name=file.filename or saved["original_filename"],
+        sort_order=len(existing),
+        is_primary=True,
+        created_by=user.username,
+    ))
     template.updated_at = datetime.utcnow()
     log_action(db, user.username, "upload", "mes_template_image", template_id, template.code)
     db.commit()
@@ -938,85 +1587,149 @@ def add_template_yigish_line(
     _require(db, user, "mes_edit")
     _get_active_template(db, template_id)
 
+    allowed_types = {"part", "material", "accessory"}
+    allowed_usage = {
+        "standard",
+        "laminate_list",
+        "laminate_cut",
+        "plywood_list",
+        "plywood_cut",
+        "metal",
+        "other",
+    }
+
+    item_type = (
+        data.item_type
+        or ("part" if data.part_id else "material" if data.material_id else "accessory")
+    ).strip().lower()
+    usage_type = (data.usage_type or "standard").strip().lower()
+
+    if item_type not in allowed_types:
+        raise HTTPException(status_code=400, detail="Invalid item_type")
+    if usage_type not in allowed_usage:
+        raise HTTPException(status_code=400, detail="Invalid usage_type")
+
+    usage_item_types = {
+        "laminate_list": "material",
+        "plywood_list": "material",
+        "metal": "material",
+        "other": "material",
+        "laminate_cut": "part",
+        "plywood_cut": "part",
+    }
+    expected_type = usage_item_types.get(usage_type)
+    if expected_type and item_type != expected_type:
+        raise HTTPException(
+            status_code=400,
+            detail=f"{usage_type} faqat {expected_type} turidagi pozitsiyaga qo'llanadi",
+        )
+
+    if usage_type == "laminate_cut" and not all(
+        value is not None and float(value) > 0
+        for value in (data.length_mm, data.width_mm, data.thickness_mm)
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="Laminat detali uchun uzunlik, eni va qalinligi kiritilishi shart",
+        )
+
+    part = None
+    material = None
+
     try:
         validate_required_quantity(data.required_quantity)
 
-        if bool(data.part_id) == bool(data.material_id):
-            raise ValueError("Select exactly one part or material")
+        if item_type == "part":
+            if not data.part_id or data.material_id:
+                raise ValueError("Detal uchun faqat part_id yuborilishi kerak")
+            part = get_active_yigish_part(db, data.part_id)
 
-        part = get_active_yigish_part(db, data.part_id) if data.part_id else None
-        material = (
-            get_active_yigish_material(db, data.material_id)
-            if data.material_id
-            else None
-        )
+        elif item_type == "material":
+            if not data.material_id or data.part_id:
+                raise ValueError("Material uchun faqat material_id yuborilishi kerak")
+            material = get_active_yigish_material(db, data.material_id)
+
+        else:
+            if data.part_id or data.material_id:
+                raise ValueError("Aksessuar part_id yoki material_id bilan bog'lanmaydi")
+            if not (data.custom_name or "").strip():
+                raise ValueError("Aksessuar nomi kiritilishi shart")
+
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    existing_query = db.query(MesYigishLine).filter(
-        MesYigishLine.template_id == template_id,
-    )
-
-    if material:
-        existing_query = existing_query.filter(
-            MesYigishLine.material_id == material.id,
+    existing = None
+    if part is not None:
+        existing = (
+            db.query(MesYigishLine)
+            .filter(
+                MesYigishLine.template_id == template_id,
+                MesYigishLine.part_id == part.id,
+            )
+            .first()
         )
-    else:
-        existing_query = existing_query.filter(
-            MesYigishLine.part_id == part.id,
+    elif material is not None:
+        existing = (
+            db.query(MesYigishLine)
+            .filter(
+                MesYigishLine.template_id == template_id,
+                MesYigishLine.material_id == material.id,
+            )
+            .first()
         )
 
-    existing = existing_query.first()
+    if existing and existing.is_active and existing.deleted_at is None:
+        item_name = material.name if material else part.name
+        raise HTTPException(
+            status_code=400,
+            detail=f"{item_name} already in Yig‘ish details",
+        )
 
     if existing:
-        if existing.is_active and existing.deleted_at is None:
-            item_name = material.name if material else part.name
-            raise HTTPException(
-                status_code=400,
-                detail=f"{item_name} already in Yig‘ish details",
-            )
-
-        existing.is_active = True
-        existing.deleted_at = None
-        existing.required_quantity = float(data.required_quantity)
-        existing.unit = material.unit if material else part.unit
-        existing.notes = data.notes or ""
-        existing.sort_order = (
-            int(data.sort_order)
-            if data.sort_order is not None
-            else next_yigish_sort_order(db, template_id)
-        )
-        existing.material_id = material.id if material else None
-        existing.part_id = part.id if part else None
         line = existing
+        line.is_active = True
+        line.deleted_at = None
     else:
         line = MesYigishLine(
             template_id=template_id,
             part_id=part.id if part else None,
             material_id=material.id if material else None,
-            required_quantity=float(data.required_quantity),
-            unit=material.unit if material else part.unit,
-            notes=data.notes or "",
-            sort_order=(
-                int(data.sort_order)
-                if data.sort_order is not None
-                else next_yigish_sort_order(db, template_id)
-            ),
         )
         db.add(line)
 
-    db.flush()
+    line.item_type = item_type
+    line.usage_type = usage_type
+    if usage_type == "laminate_cut":
+        line.length_mm = float(data.length_mm)
+        line.width_mm = float(data.width_mm)
+        line.thickness_mm = float(data.thickness_mm)
+    else:
+        line.length_mm = None
+        line.width_mm = None
+        line.thickness_mm = None
+    line.custom_code = (data.custom_code or "").strip() or None
+    line.custom_name = (data.custom_name or "").strip() or None
+    line.required_quantity = float(data.required_quantity)
+    line.unit = (
+        (part.unit if part else None)
+        or (material.unit if material else None)
+        or (data.unit or "dona").strip()
+    )
+    line.notes = data.notes or ""
+    line.sort_order = (
+        int(data.sort_order)
+        if data.sort_order is not None
+        else next_yigish_sort_order(db, template_id)
+    )
 
+    db.flush()
     log_action(
         db,
         user.username,
         "create",
         "mes_yigish_line",
         line.id,
-        (
-            f"template {template_id}; "
-            f"{'material ' + (material.code or material.name) if material else 'part ' + part.part_number}"
-        ),
+        f"template {template_id}; type {item_type}; usage {usage_type}",
     )
 
     db.commit()
@@ -1028,6 +1741,164 @@ def add_template_yigish_line(
     if line.material is None and material is not None:
         line.material = material
 
+    return serialize_yigish_line(line)
+
+
+@router.post("/templates/{template_id}/yigish/{line_id}/accessories")
+def add_yigish_accessory(
+    template_id: int,
+    line_id: int,
+    data: YigishAccessoryCreate,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    _require(db, user, "mes_edit")
+    _get_active_template(db, template_id)
+
+    line = find_yigish_line(db, template_id, line_id)
+    if not line:
+        raise HTTPException(status_code=404, detail="Yig‘ish line not found")
+
+    try:
+        material = get_active_yigish_material(db, data.material_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    accessory = (
+        db.query(MesYigishAccessory)
+        .filter(
+            MesYigishAccessory.yigish_line_id == line.id,
+            MesYigishAccessory.material_id == material.id,
+        )
+        .first()
+    )
+
+    if accessory and accessory.is_active:
+        raise HTTPException(
+            status_code=409,
+            detail="Bu material detalga avval biriktirilgan",
+        )
+
+    unit = (data.unit or material.unit or "dona").strip()
+    if not unit:
+        raise HTTPException(status_code=400, detail="O‘lchov birligi bo‘sh bo‘lmasligi kerak")
+
+    if accessory:
+        accessory.quantity_per_detail = float(data.quantity_per_detail)
+        accessory.unit = unit
+        accessory.sort_order = (
+            data.sort_order if data.sort_order is not None
+            else accessory.sort_order
+        )
+        accessory.is_active = True
+    else:
+        accessory = MesYigishAccessory(
+            yigish_line_id=line.id,
+            material_id=material.id,
+            quantity_per_detail=float(data.quantity_per_detail),
+            unit=unit,
+            sort_order=data.sort_order or 0,
+            is_active=True,
+        )
+        db.add(accessory)
+
+    log_action(
+        db, user.username, "add", "mes_yigish_accessory",
+        line.id, f"material_id={material.id}",
+    )
+    db.commit()
+
+    line = find_yigish_line(db, template_id, line_id)
+    return serialize_yigish_line(line)
+
+
+@router.put("/templates/{template_id}/yigish/{line_id}/accessories/{accessory_id}")
+def update_yigish_accessory(
+    template_id: int,
+    line_id: int,
+    accessory_id: int,
+    data: YigishAccessoryUpdate,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    _require(db, user, "mes_edit")
+    _get_active_template(db, template_id)
+
+    line = find_yigish_line(db, template_id, line_id)
+    if not line:
+        raise HTTPException(status_code=404, detail="Yig‘ish line not found")
+
+    accessory = (
+        db.query(MesYigishAccessory)
+        .filter(
+            MesYigishAccessory.id == accessory_id,
+            MesYigishAccessory.yigish_line_id == line.id,
+        )
+        .first()
+    )
+    if not accessory:
+        raise HTTPException(status_code=404, detail="Accessory not found")
+
+    changes = data.dict(exclude_unset=True)
+    if "quantity_per_detail" in changes:
+        accessory.quantity_per_detail = float(changes["quantity_per_detail"])
+
+    if "unit" in changes:
+        unit = (changes["unit"] or "").strip()
+        if not unit:
+            raise HTTPException(status_code=400, detail="O‘lchov birligi bo‘sh bo‘lmasligi kerak")
+        accessory.unit = unit
+
+    if "sort_order" in changes and changes["sort_order"] is not None:
+        accessory.sort_order = changes["sort_order"]
+
+    if "is_active" in changes and changes["is_active"] is not None:
+        accessory.is_active = changes["is_active"]
+
+    log_action(
+        db, user.username, "update", "mes_yigish_accessory",
+        accessory.id, f"line_id={line.id}",
+    )
+    db.commit()
+
+    line = find_yigish_line(db, template_id, line_id)
+    return serialize_yigish_line(line)
+
+
+@router.delete("/templates/{template_id}/yigish/{line_id}/accessories/{accessory_id}")
+def delete_yigish_accessory(
+    template_id: int,
+    line_id: int,
+    accessory_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    _require(db, user, "mes_edit")
+    _get_active_template(db, template_id)
+
+    line = find_yigish_line(db, template_id, line_id)
+    if not line:
+        raise HTTPException(status_code=404, detail="Yig‘ish line not found")
+
+    accessory = (
+        db.query(MesYigishAccessory)
+        .filter(
+            MesYigishAccessory.id == accessory_id,
+            MesYigishAccessory.yigish_line_id == line.id,
+        )
+        .first()
+    )
+    if not accessory:
+        raise HTTPException(status_code=404, detail="Accessory not found")
+
+    accessory.is_active = False
+    log_action(
+        db, user.username, "delete", "mes_yigish_accessory",
+        accessory.id, f"line_id={line.id}",
+    )
+    db.commit()
+
+    line = find_yigish_line(db, template_id, line_id)
     return serialize_yigish_line(line)
 
 
@@ -1097,11 +1968,55 @@ def update_template_yigish_line(
     _get_active_template(db, template_id)
 
     line = find_yigish_line(db, template_id, line_id)
-
     if not line:
+        raise HTTPException(status_code=404, detail="Yig‘ish line not found")
+
+    allowed_usage = {
+        "standard",
+        "laminate_list",
+        "laminate_cut",
+        "plywood_list",
+        "plywood_cut",
+        "metal",
+        "other",
+    }
+    usage_item_types = {
+        "laminate_list": "material",
+        "plywood_list": "material",
+        "metal": "material",
+        "other": "material",
+        "laminate_cut": "part",
+        "plywood_cut": "part",
+    }
+
+    current_item_type = (
+        (line.item_type or "").strip().lower()
+        or ("part" if line.part_id is not None else
+            "material" if line.material_id is not None else "accessory")
+    )
+    effective_usage_type = (
+        (data.usage_type or line.usage_type or "standard").strip().lower()
+    )
+    if effective_usage_type not in allowed_usage:
+        raise HTTPException(status_code=400, detail="Invalid usage_type")
+
+    expected_type = usage_item_types.get(effective_usage_type)
+    if expected_type and current_item_type != expected_type:
         raise HTTPException(
-            status_code=404,
-            detail="Yig‘ish line not found",
+            status_code=400,
+            detail=f"{effective_usage_type} faqat {expected_type} turidagi pozitsiyaga qo'llanadi",
+        )
+
+    effective_length = data.length_mm if data.length_mm is not None else line.length_mm
+    effective_width = data.width_mm if data.width_mm is not None else line.width_mm
+    effective_thickness = data.thickness_mm if data.thickness_mm is not None else line.thickness_mm
+    if effective_usage_type == "laminate_cut" and not all(
+        value is not None and float(value) > 0
+        for value in (effective_length, effective_width, effective_thickness)
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="Laminat detali uchun uzunlik, eni va qalinligi kiritilishi shart",
         )
 
     if data.required_quantity is not None:
@@ -1109,8 +2024,37 @@ def update_template_yigish_line(
             validate_required_quantity(data.required_quantity)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-
         line.required_quantity = float(data.required_quantity)
+
+    if data.usage_type is not None:
+        usage_type = data.usage_type.strip().lower()
+        if usage_type not in allowed_usage:
+            raise HTTPException(status_code=400, detail="Invalid usage_type")
+        line.usage_type = usage_type
+    if effective_usage_type == "laminate_cut":
+        line.length_mm = float(effective_length)
+        line.width_mm = float(effective_width)
+        line.thickness_mm = float(effective_thickness)
+    else:
+        line.length_mm = None
+        line.width_mm = None
+        line.thickness_mm = None
+
+    if data.custom_code is not None:
+        line.custom_code = data.custom_code.strip() or None
+
+    if data.custom_name is not None:
+        custom_name = data.custom_name.strip()
+        if (line.item_type or "") == "accessory" and not custom_name:
+            raise HTTPException(status_code=400, detail="Aksessuar nomi bo'sh bo'lishi mumkin emas")
+        line.custom_name = custom_name or None
+
+    if data.unit is not None:
+        unit = data.unit.strip()
+        if not unit:
+            raise HTTPException(status_code=400, detail="O'lchov birligi bo'sh bo'lishi mumkin emas")
+        if (line.item_type or "") == "accessory":
+            line.unit = unit
 
     if data.notes is not None:
         line.notes = data.notes
@@ -1129,7 +2073,7 @@ def update_template_yigish_line(
 
     db.commit()
     db.refresh(line)
-
+    line = find_yigish_line(db, template_id, line_id) or line
     return serialize_yigish_line(line)
 
 
@@ -1166,6 +2110,187 @@ def delete_template_yigish_line(
     db.commit()
 
     return {"message": "Yig‘ish line removed"}
+
+
+
+
+@router.get("/templates/{template_id}/dispatch")
+def get_template_dispatch(
+    template_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    _require(db, user, "mes_view")
+    template = _get_active_template(db, template_id)
+    return serialize_dispatch(template)
+
+
+@router.post("/templates/{template_id}/dispatch")
+def add_template_dispatch_line(
+    template_id: int,
+    data: DispatchLineCreate,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    _require(db, user, "mes_edit")
+    template = _get_active_template(db, template_id)
+
+    if (data.part_id is None) == (data.material_id is None):
+        raise HTTPException(
+            status_code=400,
+            detail="Exactly one of part_id or material_id is required",
+        )
+
+    try:
+        validate_required_quantity(data.required_quantity)
+        if data.part_id is not None:
+            source = get_active_yigish_part(db, data.part_id)
+            filters = (
+                MesDispatchLine.template_id == template_id,
+                MesDispatchLine.part_id == data.part_id,
+            )
+        else:
+            source = get_active_yigish_material(db, data.material_id)
+            filters = (
+                MesDispatchLine.template_id == template_id,
+                MesDispatchLine.material_id == data.material_id,
+            )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    existing = db.query(MesDispatchLine).filter(*filters).first()
+    if existing and existing.is_active and existing.deleted_at is None:
+        raise HTTPException(status_code=400, detail="Item already in dispatch contents")
+
+    if existing:
+        line = existing
+        line.is_active = True
+        line.deleted_at = None
+    else:
+        line = MesDispatchLine(
+            template_id=template_id,
+            part_id=data.part_id,
+            material_id=data.material_id,
+        )
+        db.add(line)
+
+    line.required_quantity = float(data.required_quantity)
+    line.unit = source.unit or "dona"
+    line.notes = data.notes or ""
+    line.sort_order = (
+        data.sort_order
+        if data.sort_order is not None
+        else next_dispatch_sort_order(db, template_id)
+    )
+
+    db.flush()
+    log_action(
+        db, user.username, "create", "mes_dispatch_line",
+        line.id, str(template_id),
+    )
+    db.commit()
+    db.refresh(line)
+    return serialize_dispatch_line(line)
+
+
+@router.put("/templates/{template_id}/dispatch/reorder")
+def reorder_template_dispatch(
+    template_id: int,
+    data: DispatchReorder,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    _require(db, user, "mes_edit")
+    _get_active_template(db, template_id)
+
+    ids = [item.id for item in data.lines]
+    if len(ids) != len(set(ids)):
+        raise HTTPException(status_code=400, detail="Duplicate dispatch line IDs")
+
+    lines = (
+        db.query(MesDispatchLine)
+        .filter(
+            MesDispatchLine.template_id == template_id,
+            MesDispatchLine.id.in_(ids) if ids else False,
+            MesDispatchLine.is_active.is_(True),
+            MesDispatchLine.deleted_at.is_(None),
+        )
+        .all()
+    )
+    if len(lines) != len(ids):
+        raise HTTPException(status_code=400, detail="Invalid dispatch line list")
+
+    order_by_id = {item.id: item.sort_order for item in data.lines}
+    for line in lines:
+        line.sort_order = order_by_id[line.id]
+
+    log_action(
+        db, user.username, "reorder", "mes_dispatch_line",
+        template_id, str(ids),
+    )
+    db.commit()
+    return serialize_dispatch(_get_active_template(db, template_id))
+
+
+@router.put("/templates/{template_id}/dispatch/{line_id}")
+def update_template_dispatch_line(
+    template_id: int,
+    line_id: int,
+    data: DispatchLineUpdate,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    _require(db, user, "mes_edit")
+    _get_active_template(db, template_id)
+    line = find_dispatch_line(db, template_id, line_id)
+
+    if not line:
+        raise HTTPException(status_code=404, detail="Dispatch line not found")
+
+    if data.required_quantity is not None:
+        try:
+            validate_required_quantity(data.required_quantity)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        line.required_quantity = float(data.required_quantity)
+
+    if data.notes is not None:
+        line.notes = data.notes
+    if data.sort_order is not None:
+        line.sort_order = data.sort_order
+
+    log_action(
+        db, user.username, "update", "mes_dispatch_line",
+        line_id, str(template_id),
+    )
+    db.commit()
+    db.refresh(line)
+    return serialize_dispatch_line(line)
+
+
+@router.delete("/templates/{template_id}/dispatch/{line_id}")
+def delete_template_dispatch_line(
+    template_id: int,
+    line_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    _require(db, user, "mes_edit")
+    _get_active_template(db, template_id)
+    line = find_dispatch_line(db, template_id, line_id)
+
+    if not line:
+        raise HTTPException(status_code=404, detail="Dispatch line not found")
+
+    line.is_active = False
+    line.deleted_at = datetime.utcnow()
+
+    log_action(
+        db, user.username, "delete", "mes_dispatch_line",
+        line_id, str(template_id),
+    )
+    db.commit()
+    return {"message": "Dispatch line removed"}
 
 
 MAX_BOM_DRAWING_SIZE = 10 * 1024 * 1024
@@ -1332,6 +2457,113 @@ def update_template_bom_line(
     db.commit()
     db.refresh(line)
     return serialize_bom_line(line)
+
+
+class LineRouteStepIn(BaseModel):
+    stage_id: int
+    is_required: bool = True
+    estimated_minutes: Optional[int] = Field(None, ge=0)
+
+
+class LineRouteSave(BaseModel):
+    name: str = ""
+    steps: list[LineRouteStepIn]
+
+
+class LineRouteAssign(BaseModel):
+    library_id: int
+
+
+@router.post("/templates/{template_id}/bom/{line_id}/route")
+def save_bom_line_route(
+    template_id: int,
+    line_id: int,
+    data: LineRouteSave,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    _require_route_design(db, user)
+    from services.bom_line_route import BomRouteError, save_line_route
+    line = find_bom_line(db, template_id, line_id)
+    if not line:
+        raise HTTPException(status_code=404, detail="BOM line not found")
+    try:
+        save_line_route(db, line, data.name, [item.dict() for item in data.steps], user.username)
+        db.commit()
+    except BomRouteError as exc:
+        db.rollback()
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+    db.refresh(line)
+    return serialize_bom_line(line)
+
+
+@router.post("/templates/{template_id}/bom/{line_id}/route/assign")
+def assign_bom_line_route(
+    template_id: int,
+    line_id: int,
+    data: LineRouteAssign,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    _require_route_design(db, user)
+    from services.bom_line_route import BomRouteError, assign_catalog_route
+    line = find_bom_line(db, template_id, line_id)
+    if not line:
+        raise HTTPException(status_code=404, detail="BOM line not found")
+    try:
+        assign_catalog_route(db, line, data.library_id, user.username)
+        db.commit()
+    except BomRouteError as exc:
+        db.rollback()
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+    db.refresh(line)
+    return serialize_bom_line(line)
+
+
+@router.post("/templates/{template_id}/yigish/{line_id}/route")
+def save_yigish_line_route(
+    template_id: int,
+    line_id: int,
+    data: LineRouteSave,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    _require_route_design(db, user)
+    from services.bom_line_route import BomRouteError, save_line_route
+    line = find_yigish_line(db, template_id, line_id)
+    if not line:
+        raise HTTPException(status_code=404, detail="Yigish line not found")
+    try:
+        save_line_route(db, line, data.name, [item.dict() for item in data.steps], user.username)
+        db.commit()
+    except BomRouteError as exc:
+        db.rollback()
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+    db.refresh(line)
+    return serialize_yigish_line(line)
+
+
+@router.post("/templates/{template_id}/yigish/{line_id}/route/assign")
+def assign_yigish_line_route(
+    template_id: int,
+    line_id: int,
+    data: LineRouteAssign,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    _require_route_design(db, user)
+    from services.bom_line_route import BomRouteError, assign_catalog_route
+    line = find_yigish_line(db, template_id, line_id)
+    if not line:
+        raise HTTPException(status_code=404, detail="Yigish line not found")
+    try:
+        assign_catalog_route(db, line, data.library_id, user.username)
+        db.commit()
+    except BomRouteError as exc:
+        db.rollback()
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+    db.refresh(line)
+    return serialize_yigish_line(line)
 
 
 @router.delete("/templates/{template_id}/bom/{line_id}")
@@ -1530,6 +2762,233 @@ def delete_stage(
     log_action(db, user.username, "delete", "mes_stage", stage_id, stage.name)
     db.commit()
     return {"message": "Stage deactivated"}
+
+
+def _serialize_route_library(item: MesRouteLibrary) -> dict:
+    return {
+        "id": item.id,
+        "name": item.name,
+        "description": item.description or "",
+        "created_by": item.created_by,
+        "created_at": item.created_at,
+        "steps": [
+            {
+                "id": step.id,
+                "stage_id": step.stage_id,
+                "stage_name": step.stage.name if step.stage else None,
+                "step_order": step.step_order,
+                "department": step.department,
+                "responsible_role": step.responsible_role,
+                "estimated_minutes": step.estimated_minutes,
+                "required_parts_count": int(step.required_parts_count or 0),
+                "instructions": step.instructions or "",
+                "is_required": bool(step.is_required),
+            }
+            for step in sorted(item.steps, key=lambda x: (x.step_order, x.id))
+        ],
+    }
+
+
+@router.get("/route-library")
+def list_route_library(
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    _require(db, user, "mes_view")
+    items = (
+        db.query(MesRouteLibrary)
+        .filter(MesRouteLibrary.is_active.is_(True))
+        .order_by(MesRouteLibrary.name.asc(), MesRouteLibrary.id.asc())
+        .all()
+    )
+    return {"items": [_serialize_route_library(item) for item in items]}
+
+
+@router.post("/route-library/from-template/{template_id}/{route_id}")
+def save_route_to_library(
+    template_id: int,
+    route_id: int,
+    data: RouteLibraryCreate,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    _require_route_design(db, user)
+    _get_active_template(db, template_id)
+    source = get_active_route(db, template_id, route_id)
+    if not source:
+        raise HTTPException(status_code=404, detail="Route not found")
+
+    name = (data.name or "").strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Library route name required")
+    if len(name) > 160:
+        raise HTTPException(status_code=400, detail="Library route name is too long")
+
+    item = MesRouteLibrary(
+        name=name,
+        description=(data.description or "").strip(),
+        created_by=user.username,
+        is_active=True,
+    )
+    db.add(item)
+    db.flush()
+
+    for step in active_route_steps(source):
+        item.steps.append(MesRouteLibraryStep(
+            stage_id=step.stage_id,
+            step_order=step.step_order,
+            department=step.department,
+            responsible_role=step.responsible_role,
+            estimated_minutes=step.estimated_minutes,
+            required_parts_count=int(step.required_parts_count or 0),
+            instructions=step.instructions or "",
+            is_required=bool(step.is_required),
+        ))
+
+    log_action(db, user.username, "create", "mes_route_library",
+               item.id, f"Saved from template {template_id}, route {route_id}")
+    db.commit()
+    db.refresh(item)
+    return _serialize_route_library(item)
+
+
+@router.post("/templates/{template_id}/routes/from-library/{library_id}")
+def apply_route_from_library(
+    template_id: int,
+    library_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    _require_route_design(db, user)
+    template = _get_active_template(db, template_id)
+    item = (
+        db.query(MesRouteLibrary)
+        .filter(
+            MesRouteLibrary.id == library_id,
+            MesRouteLibrary.is_active.is_(True),
+        )
+        .first()
+    )
+    if not item:
+        raise HTTPException(status_code=404, detail="Route library item not found")
+    if not item.steps:
+        raise HTTPException(status_code=400, detail="Library route has no steps")
+
+    steps = sorted(item.steps, key=lambda x: (x.step_order, x.id))
+    for step in steps:
+        stage = db.query(MesProductionStage).filter(
+            MesProductionStage.id == step.stage_id,
+            MesProductionStage.is_active.is_(True),
+        ).first()
+        if not stage:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Library stage {step.stage_id} is no longer active",
+            )
+
+    route = MesProductionRoute(
+        template_id=template.id,
+        name=item.name,
+        version=1,
+        is_default=not bool(active_routes(template)),
+        is_active=True,
+        created_by=user.username,
+    )
+    db.add(route)
+    db.flush()
+
+    for step in steps:
+        route.steps.append(MesRouteStep(
+            stage_id=step.stage_id,
+            step_order=step.step_order,
+            department=step.department,
+            responsible_role=step.responsible_role,
+            estimated_minutes=step.estimated_minutes,
+            required_parts_count=int(step.required_parts_count or 0),
+            completed_parts_count=0,
+            instructions=step.instructions or "",
+            is_required=bool(step.is_required),
+        ))
+
+    if route.is_default:
+        set_default_route(db, template, route)
+
+    template.updated_at = datetime.utcnow()
+    log_action(db, user.username, "apply", "mes_route_library",
+               item.id, f"Applied to template {template_id}; new route {route.id}")
+    db.commit()
+    route = get_active_route(db, template_id, route.id)
+    return serialize_route(route, _get_active_template(db, template_id))
+
+
+@router.post(
+    "/templates/{template_id}/routes/copy-from-template/"
+    "{source_template_id}/{source_route_id}"
+)
+def copy_route_from_another_template(
+    template_id: int,
+    source_template_id: int,
+    source_route_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    _require_route_design(db, user)
+    target_template = _get_active_template(db, template_id)
+    _get_active_template(db, source_template_id)
+    source = get_active_route(db, source_template_id, source_route_id)
+    if not source:
+        raise HTTPException(status_code=404, detail="Source route not found")
+    if not active_route_steps(source):
+        raise HTTPException(status_code=400, detail="Source route has no steps")
+
+    route = MesProductionRoute(
+        template_id=target_template.id,
+        name=source.name,
+        version=1,
+        is_default=not bool(active_routes(target_template)),
+        is_active=True,
+        created_by=user.username,
+    )
+    db.add(route)
+    db.flush()
+
+    # Copy definition only. Never copy runtime progress or timestamps.
+    copy_route_steps(source, route)
+
+    if route.is_default:
+        set_default_route(db, target_template, route)
+
+    target_template.updated_at = datetime.utcnow()
+    log_action(
+        db, user.username, "copy", "mes_route",
+        route.id,
+        f"Copied from template {source_template_id}, route {source_route_id}",
+    )
+    db.commit()
+    route = get_active_route(db, template_id, route.id)
+    return serialize_route(route, _get_active_template(db, template_id))
+
+
+@router.delete("/route-library/{library_id}")
+def deactivate_route_library_item(
+    library_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    _require_route_design(db, user)
+    item = db.query(MesRouteLibrary).filter(
+        MesRouteLibrary.id == library_id,
+        MesRouteLibrary.is_active.is_(True),
+    ).first()
+    if not item:
+        raise HTTPException(status_code=404, detail="Route library item not found")
+
+    item.is_active = False
+    item.updated_at = datetime.utcnow()
+    log_action(db, user.username, "deactivate", "mes_route_library",
+               item.id, item.name)
+    db.commit()
+    return {"message": "Route library item deactivated"}
 
 
 @router.get("/templates/{template_id}/routes")

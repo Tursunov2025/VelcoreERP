@@ -69,10 +69,11 @@ from routers import (
     llp_router,
     mes_jobs_router,
     mes_lazer_terminal_router,
+    mes_probivka_terminal_router,
     mes_sim_kesish_terminal_router,
     mes_kantofka_terminal_router,
-    mes_terminal_project_context_router,
     mes_yigish_terminal_router,
+    mes_laminat_terminal_router,
     mes_kraska_terminal_router,
     mes_monitor_router,
     mes_qc_terminal_router,
@@ -83,6 +84,8 @@ from routers import (
     mes_brigades_router,
     mes_router,
     mes_svarshik_terminal_router,
+    mes_temir_tozalash_terminal_router,
+    mes_terminal_project_context_router,
     migration_router,
     mobile_router,
     operators_router,
@@ -103,6 +106,7 @@ from routers import (
     warehouse_router,
 )
 from routers.auth_router import login as jwt_login
+from routers.detail_route_router import router as detail_route_router
 from routers.materials_router import router as materials_router
 from routers.uploads_router import UPLOAD_DIR as _UPLOAD_DIR
 from routers.display_center_router import router as display_center_router
@@ -134,6 +138,11 @@ _REQUIRED_TRACEABILITY_PATHS = (
 
 _REQUIRED_PRINTING_PATHS = (
     "/printing/jobs/pending",
+    "/printing/detail-jobs/{job_id}/retry",
+    "/printing/detail-jobs/{job_id}/failed",
+    "/printing/detail-jobs/{job_id}/complete",
+    "/printing/detail-jobs/{job_id}/label.png",
+    "/printing/detail-jobs/claim",
     "/printing/jobs/{job_id}/label.png",
     "/printing/jobs/{job_id}/start",
     "/printing/jobs/{job_id}/complete",
@@ -400,6 +409,7 @@ app.include_router(warehouse_router.router)
 app.include_router(materials_router)
 app.include_router(production_router.router)
 app.include_router(production_projects_router.router)
+app.include_router(detail_route_router)
 app.include_router(finished_logistics_router.router)
 app.include_router(trip_tracking_router.router)
 app.include_router(operators_router.router)
@@ -427,11 +437,14 @@ app.include_router(mes_router.router)
 app.include_router(mes_brigades_router.router)
 app.include_router(mes_jobs_router.router)
 app.include_router(mes_lazer_terminal_router.router)
+app.include_router(mes_probivka_terminal_router.router)
 app.include_router(mes_sim_kesish_terminal_router.router)
 app.include_router(mes_kantofka_terminal_router.router)
-app.include_router(mes_terminal_project_context_router.router)
 app.include_router(mes_yigish_terminal_router.router)
+app.include_router(mes_laminat_terminal_router.router)
 app.include_router(mes_svarshik_terminal_router.router)
+app.include_router(mes_temir_tozalash_terminal_router.router)
+app.include_router(mes_terminal_project_context_router.router)
 app.include_router(mes_monitor_router.router)
 app.include_router(mes_kraska_terminal_router.router)
 app.include_router(mes_qc_terminal_router.router)

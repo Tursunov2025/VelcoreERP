@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from auth.deps import get_current_user
 from database import get_db
-from models import MesJobRework, MesQcRejectionReason, User
+from models import MesJobRework, MesQcRejectionReason, MesProductionStage, User
 from services.mes_jobs import load_job
 from services.mes_qc_terminal import (
     accept_qc_job,
@@ -27,8 +27,16 @@ from services.mes_qc_terminal import (
     update_qc_quantities,
     update_rejection_reason,
 )
-from services.permissions import require_project_job_permission, user_has_permission
+from services.permissions import (
+    require_project_job_permission,
+    require_terminal_project_context,
+    user_has_permission,
+)
 from services.production_brigades import user_has_brigade_terminal_access
+from services.mes_terminal_common import (
+    filter_terminal_queue_by_project,
+    selected_terminal_project_id,
+)
 from services.project_execution import ExecutionError
 
 router = APIRouter(prefix="/mes/terminal/qc", tags=["mes-terminal-qc"])
@@ -111,7 +119,8 @@ def qc_dashboard_endpoint(
     _require_qc_terminal(db, user)
     stages = _qc_stages_or_503(db)
     ids = {s.id for s in stages}
-    stats = qc_dashboard(db, ids)
+    selected_project_id = selected_terminal_project_id(db, user, stages[0].id) if stages else None
+    stats = qc_dashboard(db, ids, selected_project_id)
     return {
         "stages": [{"id": s.id, "name": s.name, "department": s.department} for s in stages],
         **stats,
@@ -127,9 +136,12 @@ def qc_queue(
     stages = _qc_stages_or_503(db)
     ids = {s.id for s in stages}
     jobs = list_qc_queue(db, ids)
+    selected_project_id = selected_terminal_project_id(db, user, stages[0].id) if stages else None
+    jobs = filter_terminal_queue_by_project(jobs, selected_project_id)
     return {
         "stages": [{"id": s.id, "name": s.name, "department": s.department} for s in stages],
         "jobs": jobs,
+        "selected_project_id": selected_project_id,
     }
 
 
@@ -139,7 +151,18 @@ def qc_rework_queue(
     user: User = Depends(get_current_user),
 ):
     _require_qc_terminal(db, user)
-    return {"records": list_rework_queue(db)}
+    stages = _qc_stages_or_503(db)
+    selected_project_id = selected_terminal_project_id(
+        db, user, stages[0].id
+    )
+
+    # Queue records are serialized dictionaries; filter by serialized project_id.
+    records = filter_terminal_queue_by_project(list_rework_queue(db), selected_project_id)
+
+    return {
+        "records": records,
+        "selected_project_id": selected_project_id,
+    }
 
 
 @router.get("/rejection-reasons")
@@ -163,6 +186,7 @@ def qc_job_detail(
     job = load_job(db, job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
+    require_terminal_project_context(db, user, job, stages[0].id)
     reworks = load_job_reworks(db, job_id)
     return serialize_terminal_job(job, ids, include_bom=True, rework_records=reworks)
 
@@ -178,7 +202,10 @@ def qc_accept_job(
     job = load_job(db, job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
-    require_project_job_permission(db, user, job, "production_projects_quality_approve")
+    require_project_job_permission(
+        db, user, job, "production_projects_quality_approve",
+        terminal_stage_id=_qc_stages_or_503(db)[0].id,
+    )
     try:
         accept_qc_job(db, job, ids, user.username)
     except ExecutionError as exc:
@@ -202,7 +229,10 @@ def qc_start_job(
     job = load_job(db, job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
-    require_project_job_permission(db, user, job, "production_projects_quality_approve")
+    require_project_job_permission(
+        db, user, job, "production_projects_quality_approve",
+        terminal_stage_id=_qc_stages_or_503(db)[0].id,
+    )
     try:
         start_qc_job(db, job, ids, user.username)
     except ValueError as exc:
@@ -223,7 +253,10 @@ def qc_complete_job(
     job = load_job(db, job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
-    require_project_job_permission(db, user, job, "production_projects_quality_approve")
+    require_project_job_permission(
+        db, user, job, "production_projects_quality_approve",
+        terminal_stage_id=_qc_stages_or_503(db)[0].id,
+    )
     try:
         complete_qc_job(db, job, ids, user.username)
     except ValueError as exc:
@@ -245,7 +278,10 @@ def qc_update_quantities(
     job = load_job(db, job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
-    require_project_job_permission(db, user, job, "production_projects_quality_approve")
+    require_project_job_permission(
+        db, user, job, "production_projects_quality_approve",
+        terminal_stage_id=_qc_stages_or_503(db)[0].id,
+    )
     if not data.lines:
         raise HTTPException(status_code=400, detail="No quantity lines provided")
     try:
@@ -275,7 +311,10 @@ def qc_create_rework(
     job = load_job(db, job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
-    require_project_job_permission(db, user, job, "production_projects_quality_approve")
+    require_project_job_permission(
+        db, user, job, "production_projects_quality_approve",
+        terminal_stage_id=_qc_stages_or_503(db)[0].id,
+    )
     try:
         record = create_rework_record(
             db,
@@ -309,7 +348,10 @@ def qc_start_rework(
     record = db.query(MesJobRework).filter(MesJobRework.id == rework_id).first()
     if not record:
         raise HTTPException(status_code=404, detail="Rework record not found")
-    require_project_job_permission(db, user, record.job, "production_projects_quality_approve")
+    require_project_job_permission(
+        db, user, record.job, "production_projects_quality_approve",
+        terminal_stage_id=_qc_stages_or_503(db)[0].id,
+    )
     try:
         start_rework(db, record, user.username)
     except ValueError as exc:
@@ -328,7 +370,10 @@ def qc_complete_rework(
     record = db.query(MesJobRework).filter(MesJobRework.id == rework_id).first()
     if not record:
         raise HTTPException(status_code=404, detail="Rework record not found")
-    require_project_job_permission(db, user, record.job, "production_projects_quality_approve")
+    require_project_job_permission(
+        db, user, record.job, "production_projects_quality_approve",
+        terminal_stage_id=_qc_stages_or_503(db)[0].id,
+    )
     try:
         complete_rework(db, record, user.username)
     except ValueError as exc:
