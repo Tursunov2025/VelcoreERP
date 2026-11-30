@@ -137,16 +137,27 @@ async function request(path, options = {}, retry = true) {
 
   const method = options.method || "GET";
   const url = `${getApiBase()}${path}`;
+  const timedGet = method.toUpperCase() === "GET" && !options.signal;
+  const timeoutController = timedGet ? new AbortController() : null;
+  const timeoutId = timeoutController
+    ? setTimeout(() => timeoutController.abort(), options.timeoutMs || 20000)
+    : null;
 
   let response;
   try {
-    response = await fetch(url, { ...options, headers });
+    response = await fetch(url, {
+      ...options,
+      headers,
+      signal: timeoutController ? timeoutController.signal : options.signal,
+    });
   } catch (networkErr) {
     const cancelled = networkErr?.name === "AbortError" || options.signal?.aborted;
     const error = new Error(cancelled ? "Request cancelled" : "Network request failed");
     error.code = cancelled ? "request_cancelled" : "network_error";
     error.cause = networkErr;
     throw error;
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
   }
 
   if (response.status === 401 && retry && tokens?.refresh_token) {

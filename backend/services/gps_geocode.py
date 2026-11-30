@@ -107,6 +107,26 @@ def coords_for_destination(destination: str) -> tuple[float, float] | None:
     return None
 
 
+def _empty_geocode() -> dict[str, str]:
+    return {
+        "display_name": "",
+        "road": "",
+        "house_number": "",
+        "city": "",
+        "state": "",
+        "country": "",
+        "country_code": "",
+    }
+
+
+def cached_reverse_geocode(lat: float, lng: float) -> dict[str, str]:
+    """Return a recent result without sleeping or calling the network."""
+    cached = _CACHE.get(_grid_key(lat, lng))
+    if cached and time.time() - cached[0] < _CACHE_TTL_SEC:
+        return cached[1]
+    return _empty_geocode()
+
+
 def reverse_geocode(lat: float, lng: float) -> dict[str, str]:
     """Return {city, country, country_code} — cached ~5 min per grid cell."""
     key = _grid_key(lat, lng)
@@ -120,15 +140,7 @@ def reverse_geocode(lat: float, lng: float) -> dict[str, str]:
     if wait > 0:
         time.sleep(wait)
 
-    result = {
-        "display_name": "",
-        "road": "",
-        "house_number": "",
-        "city": "",
-        "state": "",
-        "country": "",
-        "country_code": "",
-    }
+    result = _empty_geocode()
     try:
         _LAST_REQUEST_AT = time.time()
         with httpx.Client(timeout=8) as client:

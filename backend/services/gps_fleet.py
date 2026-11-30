@@ -8,11 +8,14 @@ from sqlalchemy import desc, func
 from sqlalchemy.orm import Session
 
 from models import Driver, GpsLocation, TripRoute, Transport, Vehicle, MesGpsDevice
+import threading
+import time
+
 from services.gps_geocode import (
+    cached_reverse_geocode,
     coords_for_destination,
     estimate_eta_hours,
     haversine_meters,
-    reverse_geocode,
 )
 
 # Live map "online" if updated within this window (5s upload cadence)
@@ -238,7 +241,25 @@ def _vehicle_motion_bucket(loc: GpsLocation | None, cutoff: datetime) -> str:
     return "stopped"
 
 
+_DASHBOARD_CACHE = {"expires": 0.0, "payload": None}
+_DASHBOARD_LOCK = threading.Lock()
+
+
 def build_dashboard(db: Session) -> dict:
+    """Serve the fleet summary from a short cache so page polls do not rescan GPS history."""
+    if time.monotonic() < _DASHBOARD_CACHE["expires"] and _DASHBOARD_CACHE["payload"] is not None:
+        return _DASHBOARD_CACHE["payload"]
+    with _DASHBOARD_LOCK:
+        if time.monotonic() < _DASHBOARD_CACHE["expires"] and _DASHBOARD_CACHE["payload"] is not None:
+            return _DASHBOARD_CACHE["payload"]
+        payload = _build_dashboard(db)
+        db.commit()
+        _DASHBOARD_CACHE["payload"] = payload
+        _DASHBOARD_CACHE["expires"] = time.monotonic() + 15
+        return payload
+
+
+def _build_dashboard(db: Session) -> dict:
     now = datetime.utcnow()
     live_cutoff = now - timedelta(seconds=LIVE_ONLINE_THRESHOLD_SEC)
     latest = latest_locations_by_vehicle(db)
@@ -262,15 +283,13 @@ def build_dashboard(db: Session) -> dict:
         .count()
     )
 
-    recent_speeds = (
-        db.query(GpsLocation.speed)
+    avg_speed = (
+        db.query(func.avg(GpsLocation.speed))
         .filter(GpsLocation.recorded_at >= now - timedelta(hours=24))
         .filter(GpsLocation.speed > 0)
-        .all()
+        .scalar()
     )
-    avg_speed = 0.0
-    if recent_speeds:
-        avg_speed = round(sum(s[0] for s in recent_speeds) / len(recent_speeds), 1)
+    avg_speed = round(float(avg_speed or 0), 1)
 
     eta_rows = []
     trips = (
@@ -316,8 +335,7 @@ def build_dashboard(db: Session) -> dict:
                     dest_coords[1],
                     loc.speed or 0,
                 )
-            geo = reverse_geocode(loc.latitude, loc.longitude)
-            current_city = geo.get("city") or ""
+            current_city = cached_reverse_geocode(loc.latitude, loc.longitude).get("city") or ""
 
         eta = None
         if eta_hours is not None:
@@ -381,7 +399,7 @@ def gps_for_transport(db: Session, transport_id: int) -> dict | None:
     eta_hours = None
     dest_coords = coords_for_destination(trip.destination or "")
     if loc:
-        geo = reverse_geocode(loc.latitude, loc.longitude)
+        geo = cached_reverse_geocode(loc.latitude, loc.longitude)
         current_city = geo.get("city") or geo.get("country") or ""
         if dest_coords:
             eta_hours = estimate_eta_hours(

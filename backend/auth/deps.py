@@ -59,6 +59,9 @@ def get_current_user(
     except Exception:
         pass
 
+    if session_id is not None:
+        user._session_id = int(session_id)
+
     return user
 
 

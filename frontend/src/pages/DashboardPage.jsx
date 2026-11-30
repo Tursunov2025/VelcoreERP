@@ -60,8 +60,10 @@ export default function DashboardPage() {
   const load = async () => {
     setError("");
     try {
+      const kpiData = await api.dashboardKpis().catch(() => null);
+      setKpis(kpiData);
+      setLoading(false);
       const [
-        kpiData,
         operatorData,
         analyticsData,
         currencyData,
@@ -70,7 +72,6 @@ export default function DashboardPage() {
         exportData,
         gpsData,
       ] = await Promise.all([
-        api.dashboardKpis().catch(() => null),
         api.getOnlineOperators().catch(() => null),
         hasPermission("finance") ? api.getDashboardAnalytics().catch(() => null) : Promise.resolve(null),
         hasPermission("finance") ? api.currencyDashboard().catch(() => null) : Promise.resolve(null),
@@ -83,7 +84,6 @@ export default function DashboardPage() {
           : Promise.resolve(null),
         hasPermission("export_view") ? api.gpsDashboard().catch(() => null) : Promise.resolve(null),
       ]);
-      setKpis(kpiData);
       setOperators(operatorData?.operators || []);
       setAnalytics(analyticsData);
       setCurrencyStats(currencyData);
@@ -124,7 +124,7 @@ export default function DashboardPage() {
       }
     };
     refreshGps();
-    const id = setInterval(refreshGps, 5000);
+    const id = setInterval(refreshGps, 30000);
     return () => clearInterval(id);
   }, [hasPermission]);
 

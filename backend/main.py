@@ -1,4 +1,7 @@
+import json
 import os
+import threading
+import time
 from contextlib import asynccontextmanager
 
 from config.logging_setup import configure_logging
@@ -376,14 +379,16 @@ _MODULE_API_PREFIXES = [
 ]
 
 
-@app.middleware("http")
-async def enforce_module_state(request, call_next):
-    path = request.url.path
-    if path.startswith(("/admin", "/auth", "/branding", "/health", "/uploads")):
-        return await call_next(request)
-    module_key = next((key for prefix, key in _MODULE_API_PREFIXES if path == prefix or path.startswith(f"{prefix}/")), None)
-    if module_key:
-        import json
+_MODULE_STATE_CACHE = {"expires": 0.0, "states": {}}
+_MODULE_STATE_LOCK = threading.Lock()
+
+
+def _runtime_module_states():
+    if time.monotonic() < _MODULE_STATE_CACHE["expires"]:
+        return _MODULE_STATE_CACHE["states"]
+    with _MODULE_STATE_LOCK:
+        if time.monotonic() < _MODULE_STATE_CACHE["expires"]:
+            return _MODULE_STATE_CACHE["states"]
         from models import SystemSetting
 
         db = SessionLocal()
@@ -394,7 +399,19 @@ async def enforce_module_state(request, call_next):
             states = {}
         finally:
             db.close()
-        state = states.get(module_key, "enabled")
+        _MODULE_STATE_CACHE["states"] = states
+        _MODULE_STATE_CACHE["expires"] = time.monotonic() + 10
+        return states
+
+
+@app.middleware("http")
+async def enforce_module_state(request, call_next):
+    path = request.url.path
+    if path.startswith(("/admin", "/auth", "/branding", "/health", "/uploads")):
+        return await call_next(request)
+    module_key = next((key for prefix, key in _MODULE_API_PREFIXES if path == prefix or path.startswith(f"{prefix}/")), None)
+    if module_key:
+        state = _runtime_module_states().get(module_key, "enabled")
         if state != "enabled":
             return JSONResponse(status_code=503 if state == "maintenance" else 404, content={"detail": f"Module {state}"})
     return await call_next(request)

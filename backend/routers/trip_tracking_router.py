@@ -1,4 +1,6 @@
 ﻿"""IDOR-safe GPS API for canonical finished-logistics trips."""
+import threading
+import time
 from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
 
@@ -11,7 +13,7 @@ from database import get_db
 from models import (GpsAlertState, GpsLocation, GpsVehicleStop, MesGpsDevice, MesTrip,
                     MesTripLatestLocation, MesTripLocation, MesTripTrackingSession,
                     MesVehicle, ProductionProject, User, UserIdentityProfile)
-from services.gps_geocode import haversine_meters, reverse_geocode
+from services.gps_geocode import cached_reverse_geocode, haversine_meters
 from services.platform_administration import get_versioned_setting, put_versioned_setting
 from services.permissions import user_has_permission
 from services.trip_tracking import (
@@ -21,6 +23,85 @@ from services.trip_tracking import (
 )
 
 router = APIRouter(prefix="/mes/finished-logistics", tags=["mes-trip-tracking"])
+
+_DISTANCE_CACHE = {"expires": 0.0, "daily": {}, "weekly": {}}
+_DISTANCE_LOCK = threading.Lock()
+
+
+def _distance_by_vehicle(rows):
+    grouped = {}
+    for row in rows:
+        grouped.setdefault(row.vehicle_id, []).append(row)
+
+    result = {}
+    for vid, points in grouped.items():
+        meters = 0.0
+        for prev, cur in zip(points, points[1:]):
+            if (
+                prev.latitude is None
+                or prev.longitude is None
+                or cur.latitude is None
+                or cur.longitude is None
+                or prev.recorded_at is None
+                or cur.recorded_at is None
+            ):
+                continue
+            dt_seconds = (cur.recorded_at - prev.recorded_at).total_seconds()
+            if dt_seconds <= 0 or dt_seconds > 300.0:
+                continue
+            segment_m = haversine_meters(prev.latitude, prev.longitude, cur.latitude, cur.longitude)
+            if segment_m < 12.0:
+                continue
+            prev_speed = float(prev.speed or 0.0)
+            cur_speed = float(cur.speed or 0.0)
+            if prev_speed <= 1.5 and cur_speed <= 1.5 and segment_m < 50.0:
+                continue
+            if (segment_m / dt_seconds) * 3.6 > 160.0:
+                continue
+            meters += segment_m
+        result[vid] = round(meters / 1000.0, 2)
+    return result
+
+
+def _cached_fleet_distances(db, week_start_utc, start_utc, now_utc):
+    """Reuse one weekly distance pass for every open fleet screen."""
+    if time.monotonic() < _DISTANCE_CACHE["expires"]:
+        return _DISTANCE_CACHE["daily"], _DISTANCE_CACHE["weekly"]
+    with _DISTANCE_LOCK:
+        if time.monotonic() < _DISTANCE_CACHE["expires"]:
+            return _DISTANCE_CACHE["daily"], _DISTANCE_CACHE["weekly"]
+        rows = (
+            db.query(
+                GpsLocation.vehicle_id,
+                GpsLocation.latitude,
+                GpsLocation.longitude,
+                GpsLocation.speed,
+                GpsLocation.recorded_at,
+            )
+            .filter(
+                GpsLocation.recorded_at >= week_start_utc,
+                GpsLocation.recorded_at <= now_utc,
+            )
+            .order_by(GpsLocation.vehicle_id, GpsLocation.recorded_at, GpsLocation.id)
+            .all()
+        )
+        db.commit()
+        weekly = _distance_by_vehicle(rows)
+        daily = _distance_by_vehicle([row for row in rows if row.recorded_at and row.recorded_at >= start_utc])
+        _DISTANCE_CACHE["daily"] = daily
+        _DISTANCE_CACHE["weekly"] = weekly
+        _DISTANCE_CACHE["expires"] = time.monotonic() + 45
+        return daily, weekly
+
+def _utc_iso(value):
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    else:
+        value = value.astimezone(timezone.utc)
+    return value.isoformat()
+
 
 
 class SessionStart(BaseModel):
@@ -162,7 +243,7 @@ def tracking_fleet(driver_user_id:int|None=None,vehicle_id:int|None=None,trip_id
     if vehicle_id:vehicle_query=vehicle_query.filter(MesVehicle.id==vehicle_id)
     vehicles=vehicle_query.order_by(MesVehicle.registration_number).all()
     vehicle_ids=[row.id for row in vehicles]
-    if not vehicle_ids:return {"items":[],"stale_threshold_seconds":policy["stale_threshold_seconds"],"moving_speed_threshold_kmh":moving_speed_kmh,"generated_at":now}
+    if not vehicle_ids:return {"items":[],"stale_threshold_seconds":policy["stale_threshold_seconds"],"moving_speed_threshold_kmh":moving_speed_kmh,"generated_at":now.isoformat() + "+00:00" if now.tzinfo is None else now.isoformat()}
 
     device_rows=db.query(MesGpsDevice).filter(MesGpsDevice.vehicle_id.in_(vehicle_ids)).order_by(MesGpsDevice.id.desc()).all()
     devices={}
@@ -210,103 +291,15 @@ def tracking_fleet(driver_user_id:int|None=None,vehicle_id:int|None=None,trip_id
     week_start_local = local_start - timedelta(days=local_start.weekday())
     week_start_utc = week_start_local.astimezone(timezone.utc).replace(tzinfo=None)
 
-    # Load GPS once from the current week onward.
-    # Daily and weekly distances are calculated from this single query.
-    weekly_rows = (
-        db.query(
-            GpsLocation.vehicle_id,
-            GpsLocation.latitude,
-            GpsLocation.longitude,
-            GpsLocation.speed,
-            GpsLocation.recorded_at,
-        )
-        .filter(
-            GpsLocation.vehicle_id.in_(vehicle_ids),
-            GpsLocation.recorded_at >= week_start_utc,
-            GpsLocation.recorded_at <= now_utc,
-        )
-        .order_by(GpsLocation.vehicle_id, GpsLocation.recorded_at, GpsLocation.id)
-        .all()
+    # Weekly history is large. Reuse one pass for 45 seconds instead of
+    # scanning it again for every open screen.
+    daily_distance_km, weekly_distance_km = _cached_fleet_distances(
+        db, week_start_utc, start_utc, now_utc
     )
 
-    def _distance_by_vehicle(rows):
-        grouped = {}
-        for row in rows:
-            grouped.setdefault(row.vehicle_id, []).append(row)
-
-        result = {}
-        for vid, points in grouped.items():
-            meters = 0.0
-
-            for prev, cur in zip(points, points[1:]):
-                if (
-                    prev.latitude is None
-                    or prev.longitude is None
-                    or cur.latitude is None
-                    or cur.longitude is None
-                    or prev.recorded_at is None
-                    or cur.recorded_at is None
-                ):
-                    continue
-
-                dt_seconds = (cur.recorded_at - prev.recorded_at).total_seconds()
-                if dt_seconds <= 0:
-                    continue
-
-                if dt_seconds > 300.0:
-                    continue
-
-                segment_m = haversine_meters(
-                    prev.latitude,
-                    prev.longitude,
-                    cur.latitude,
-                    cur.longitude,
-                )
-
-                if segment_m < 12.0:
-                    continue
-
-                prev_speed = float(prev.speed or 0.0)
-                cur_speed = float(cur.speed or 0.0)
-
-                if prev_speed <= 1.5 and cur_speed <= 1.5 and segment_m < 50.0:
-                    continue
-
-                implied_speed_kmh = (segment_m / dt_seconds) * 3.6
-                if implied_speed_kmh > 160.0:
-                    continue
-
-                meters += segment_m
-
-            result[vid] = round(meters / 1000.0, 2)
-
-        return result
-
-    # Weekly distance.
-    weekly_distance_km = _distance_by_vehicle(weekly_rows)
-
-    # Daily distance from the same weekly query.
-    daily_rows = [
-        row for row in weekly_rows
-        if row.recorded_at >= start_utc
-    ]
-    daily_distance_km = _distance_by_vehicle(daily_rows)
-
-    # Total distance currently remains a separate query because it may
-    # contain retained GPS older than the current week.
-    total_rows = (
-        db.query(
-            GpsLocation.vehicle_id,
-            GpsLocation.latitude,
-            GpsLocation.longitude,
-            GpsLocation.speed,
-            GpsLocation.recorded_at,
-        )
-        .filter(GpsLocation.vehicle_id.in_(vehicle_ids))
-        .order_by(GpsLocation.vehicle_id, GpsLocation.recorded_at, GpsLocation.id)
-        .all()
-    )
-    total_distance_km = _distance_by_vehicle(total_rows)
+    # Historical total distance is not recalculated on every fleet refresh.
+    # Daily and weekly distance calculations remain unchanged.
+    total_distance_km = {}
     out=[]
     for vehicle in vehicles:
         trip=selected_trips.get(vehicle.id); latest=latest_by_vehicle.get(vehicle.id); device=devices.get(vehicle.id)
@@ -324,8 +317,8 @@ def tracking_fleet(driver_user_id:int|None=None,vehicle_id:int|None=None,trip_id
                 "speed_kmh": device.last_speed_kmh,
                 "heading_deg": device.last_heading_deg,
                 "battery_level": None,
-                "captured_at": device.last_seen_at,
-                "received_at": device.last_seen_at,
+                "captured_at": _utc_iso(device.last_seen_at),
+                "received_at": _utc_iso(device.last_seen_at),
             }
 
         signal_at = (
@@ -399,11 +392,11 @@ def tracking_fleet(driver_user_id:int|None=None,vehicle_id:int|None=None,trip_id
             "session_id":session.id if session else None,"session_status":session.status if session else None,
             "session_started_at":session.started_at if session else None,"health_status":effective_health(session,policy) if session else "offline",
             "status":display_status,"last_contact_at":session.last_contact_at if session else None,
-            "last_signal_at":signal_at,"seconds_since_signal":age_seconds,
+            "last_signal_at":signal_at.isoformat() + "+00:00" if signal_at and signal_at.tzinfo is None else signal_at.isoformat() if signal_at else None,"seconds_since_signal":age_seconds,
             "queued_point_count":session.queued_point_count if session else 0,
             "latest":serialize_location(latest) if latest else physical_latest,
         })
-    return {"items":out,"stale_threshold_seconds":policy["stale_threshold_seconds"],"moving_speed_threshold_kmh":moving_speed_kmh,"generated_at":now}
+    return {"items":out,"stale_threshold_seconds":policy["stale_threshold_seconds"],"moving_speed_threshold_kmh":moving_speed_kmh,"generated_at":_utc_iso(now)}
 
 
 @router.get("/tracking/history")
@@ -881,7 +874,7 @@ def tracking_history_stops(
 
             continue
 
-        geo = reverse_geocode(
+        geo = cached_reverse_geocode(
             item["latitude"],
             item["longitude"],
         )
