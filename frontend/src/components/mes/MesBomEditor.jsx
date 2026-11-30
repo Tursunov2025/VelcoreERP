@@ -190,7 +190,7 @@ function YigishAccessoriesEditor({ templateId, line, materials, readOnly, onChan
 
 function RouteCell({ route, onConfigure, readOnly }) {
   return (
-    <div className="min-w-[180px] text-xs">
+    <div className="min-w-0 text-xs sm:min-w-[180px]">
       {route ? (
         <>
           <div className="font-bold">{route.name}</div>
@@ -201,7 +201,7 @@ function RouteCell({ route, onConfigure, readOnly }) {
         <div className="font-semibold text-amber-700">Marshrut belgilanmagan</div>
       )}
       {!readOnly ? (
-        <button type="button" className="mt-1 rounded border px-2 py-1 font-semibold" onClick={onConfigure}>
+        <button type="button" className="mt-2 min-h-11 rounded-lg border px-3 py-2 text-sm font-semibold" onClick={onConfigure}>
           Marshrutni sozlash
         </button>
       ) : null}
@@ -824,7 +824,7 @@ export default function MesBomEditor({ templateId, readOnly = false, onSummaryCh
             <select
               value={selectedPartId}
               onChange={(e) => setSelectedPartId(e.target.value)}
-              className="min-w-[200px] flex-1 rounded-xl border px-3 py-2 text-sm"
+              className="min-h-11 w-full min-w-0 flex-1 rounded-xl border px-3 py-2 text-sm sm:min-w-[200px]"
             >
               <option value="">{partsLoading ? t("common.loading") : t("mes.selectPart")}</option>
               {parts
@@ -889,7 +889,12 @@ export default function MesBomEditor({ templateId, readOnly = false, onSummaryCh
                       </span>
                     )}
                   </td>
-                  <td className="px-2 py-2">{line.part_name}</td>
+                  <td className="px-2 py-2">
+                    {line.part_name}
+                    <div className="mt-2 md:hidden">
+                      <RouteCell route={line.route} readOnly={readOnly} onConfigure={() => setRouteTarget({ kind: "bom", line })} />
+                    </div>
+                  </td>
                   <td className="px-2 py-2">
                     {readOnly ? (
                       formatQty(line.required_quantity)
@@ -1307,6 +1312,9 @@ export default function MesBomEditor({ templateId, readOnly = false, onSummaryCh
                         <td className="px-3 py-3">
                           <div className="font-mono font-bold">{line.part_number || `DET-${line.part_id}`}</div>
                           <div className="text-xs text-slate-500">{line.part_name || "Detal"}</div>
+                          <div className="mt-2 md:hidden">
+                            <RouteCell route={line.route} readOnly={readOnly} onConfigure={() => setRouteTarget({ kind: "yigish", line })} />
+                          </div>
                           <YigishAccessoriesEditor
                             templateId={templateId}
                             line={line}
@@ -1661,6 +1669,9 @@ export default function MesBomEditor({ templateId, readOnly = false, onSummaryCh
 
                         <td className="px-3 py-3 font-medium text-slate-700">
                           <div>{line.material_name || line.part_name || line.custom_name || "Nomsiz pozitsiya"}</div>
+                          <div className="mt-2 md:hidden">
+                            <RouteCell route={line.route} readOnly={readOnly} onConfigure={() => setRouteTarget({ kind: "yigish", line })} />
+                          </div>
                           {(line.item_type === "part" || (!line.item_type && line.part_id != null)) && (
                             <YigishAccessoriesEditor
                               templateId={templateId}

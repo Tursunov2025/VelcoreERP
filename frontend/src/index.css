@@ -123,3 +123,63 @@ table tbody tr { background-color: var(--brand-table-row); }
     transform: scale(1);
   }
 }
+
+/* Shop-floor actions sit above the mobile tab bar and return to the page flow on desktop. */
+.mes-action-bar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  z-index: 45;
+  bottom: calc(5.5rem + env(safe-area-inset-bottom));
+  border-top: 1px solid #e5e7eb;
+  background: var(--brand-card);
+  padding: 0.75rem;
+  box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.12);
+}
+
+.mes-action-bar > div {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  max-width: 48rem;
+  margin-inline: auto;
+}
+
+.mes-action-bar button {
+  min-height: 48px;
+  width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.25;
+  text-align: center;
+}
+
+@media (min-width: 520px) {
+  .mes-action-bar > div {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+
+  .mes-action-bar button {
+    flex: 1 1 10rem;
+    width: auto;
+  }
+}
+
+@media (min-width: 768px) {
+  .mes-action-bar {
+    position: static;
+    margin-top: 1rem;
+    border: 1px solid #e5e7eb;
+    border-radius: 1rem;
+    box-shadow: none;
+    padding: 1rem;
+  }
+}
+
+@media (max-width: 767px) {
+  .fixed.inset-0 > div {
+    max-height: 90vh;
+    overflow-y: auto;
+  }
+}

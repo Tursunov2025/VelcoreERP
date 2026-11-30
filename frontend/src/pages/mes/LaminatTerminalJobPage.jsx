@@ -138,7 +138,7 @@ export default function LaminatTerminalJobPage() {
   if (!job) return null;
 
   return (
-    <div className="space-y-4 pb-8">
+    <div className="space-y-4 pb-56 md:pb-8">
       <BackButton />
       <PageHeader title={`Laminat — ${job.job_number || `№ ${job.job_id}`}`} />
 
@@ -246,7 +246,7 @@ export default function LaminatTerminalJobPage() {
       )}
 
       {!isCompleted && (
-        <div className="sticky bottom-2 rounded-2xl border bg-[var(--brand-card)] p-3 shadow-lg">
+        <div className="mes-action-bar">
           {job.status === "pending" && (
             <button
               onClick={() => action("accept")}

@@ -104,12 +104,12 @@ export default function DetailRouteQueuePanel({ terminal, details, onChanged }) 
                 <p className="mt-1 font-mono text-xs">{step.detail_qrs.map((qr) => qr.serial_number).join(", ")}</p>
               ) : null}
               <div className="mt-3 flex flex-wrap gap-2">
-                <button type="button" disabled={busy} onClick={() => act(step, "start")} className="rounded-lg border px-3 py-2">Boshlash</button>
-                <button type="button" disabled={busy} onClick={() => act(step, "pause")} className="rounded-lg border px-3 py-2">Pauza</button>
-                <button type="button" disabled={busy} onClick={() => act(step, "resume")} className="rounded-lg border px-3 py-2">Davom</button>
-                <button type="button" disabled={busy} onClick={() => act(step, "progress", { completed_quantity: step.required_quantity })} className="rounded-lg border px-3 py-2">Yakunlash</button>
-                <button type="button" disabled={busy} onClick={() => act(step, "defect", { defect_quantity: Number(step.defect_quantity || 0) + 1 })} className="rounded-lg border px-3 py-2">Nuqson</button>
-                <button type="button" disabled={busy} onClick={() => act(step, "rework", { quantity: 1, reason: "terminaldan qayta ishlash" })} className="rounded-lg border px-3 py-2">Qayta ishlash</button>
+                <button type="button" disabled={busy} onClick={() => act(step, "start")} className="min-h-12 flex-1 basis-36 rounded-xl border px-3 py-2 text-sm font-semibold">Boshlash</button>
+                <button type="button" disabled={busy} onClick={() => act(step, "pause")} className="min-h-12 flex-1 basis-36 rounded-xl border px-3 py-2 text-sm font-semibold">Pauza</button>
+                <button type="button" disabled={busy} onClick={() => act(step, "resume")} className="min-h-12 flex-1 basis-36 rounded-xl border px-3 py-2 text-sm font-semibold">Davom ettirish</button>
+                <button type="button" disabled={busy} onClick={() => act(step, "progress", { completed_quantity: step.required_quantity })} className="min-h-12 flex-1 basis-36 rounded-xl border px-3 py-2 text-sm font-semibold">Ishni bajardim</button>
+                <button type="button" disabled={busy} onClick={() => act(step, "defect", { defect_quantity: Number(step.defect_quantity || 0) + 1 })} className="min-h-12 flex-1 basis-36 rounded-xl border px-3 py-2 text-sm font-semibold">Nuqson</button>
+                <button type="button" disabled={busy} onClick={() => act(step, "rework", { quantity: 1, reason: "terminaldan qayta ishlash" })} className="min-h-12 flex-1 basis-36 rounded-xl border px-3 py-2 text-sm font-semibold">Qayta ishlash</button>
               </div>
             </article>
           ))}

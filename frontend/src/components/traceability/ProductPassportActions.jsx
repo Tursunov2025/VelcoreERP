@@ -52,9 +52,9 @@ export default function ProductPassportActions({ packageId, serials = [], compac
   return (
     <div className={`flex flex-wrap items-center gap-2 ${compact ? "text-xs" : "text-sm"}`}>
       {first ? <Link className="text-blue-600 hover:underline" to={`/traceability/products/${encodeURIComponent(first)}`}>{t("traceability.openPassport")}</Link> : null}
-      {packageId ? <button type="button" className="rounded-lg border px-2 py-1" onClick={generate}>{t("traceability.generateQr")}</button> : null}
-      {first ? <button type="button" className="rounded-lg border px-2 py-1" onClick={() => print(first)}>{t("traceability.printLabel")}</button> : null}
-      {activeSerials.length > 1 ? <button type="button" className="rounded-lg border px-2 py-1" disabled={batchBusy} onClick={batchPrint}>{batchBusy ? t("common.saving") : t("traceability.batchPrintLabels")}</button> : null}
+      {packageId ? <button type="button" className="min-h-11 rounded-lg border px-3 py-2" onClick={generate}>{t("traceability.generateQr")}</button> : null}
+      {first ? <button type="button" className="min-h-11 rounded-lg border px-3 py-2" onClick={() => print(first)}>{t("traceability.printLabel")}</button> : null}
+      {activeSerials.length > 1 ? <button type="button" className="min-h-11 rounded-lg border px-3 py-2" disabled={batchBusy} onClick={batchPrint}>{batchBusy ? t("common.saving") : t("traceability.batchPrintLabels")}</button> : null}
     </div>
   );
 }

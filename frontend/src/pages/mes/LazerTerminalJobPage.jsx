@@ -184,7 +184,7 @@ export default function LazerTerminalJobPage() {
   if (!job) return <ErrorAlert message={error || "Not found"} />;
 
   return (
-    <div className="pb-36">
+    <div className="pb-56 md:pb-8">
       <BackButton fallback="/mes/terminal/lazer" label={t("mes.lazerTerminal")} className="mb-4" />
 
       <div className="rounded-2xl border bg-[var(--brand-card)] p-4 sm:p-6">
@@ -289,7 +289,7 @@ export default function LazerTerminalJobPage() {
       </div>
 
       {!isCompleted ? (
-        <div className="fixed bottom-0 left-0 right-0 z-30 border-t bg-[var(--brand-card)] p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] shadow-lg md:static md:mt-4 md:rounded-2xl md:border md:p-4 md:shadow-none">
+        <div className="mes-action-bar">
           <div className="mx-auto flex max-w-3xl flex-col gap-2 sm:flex-row">
             {canAccept ? (
               <button
