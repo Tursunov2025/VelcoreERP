@@ -72,8 +72,16 @@ class LocalQueue:
                     status TEXT NOT NULL,
                     last_error TEXT NOT NULL DEFAULT ''
                 );
+                CREATE TABLE IF NOT EXISTS device_cursor (
+                    device_id TEXT PRIMARY KEY,
+                    last_serial INTEGER NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
                 """
             )
+            columns = {row[1] for row in conn.execute("PRAGMA table_info(events)").fetchall()}
+            if "pushed" not in columns:
+                conn.execute("ALTER TABLE events ADD COLUMN pushed INTEGER NOT NULL DEFAULT 0")
 
     def heartbeat_device(self, device_id: str, host: str, role: str, status: str, last_error: str = "") -> None:
         with self._connect() as conn:
@@ -97,6 +105,36 @@ class LocalQueue:
                 "SELECT device_id, host, role, seen_at, status, last_error FROM device_status ORDER BY device_id"
             ).fetchall()
         return [dict(row) for row in rows]
+
+    def last_serial(self, device_id: str) -> int | None:
+        with self._connect() as conn:
+            row = conn.execute("SELECT last_serial FROM device_cursor WHERE device_id = ?", (device_id,)).fetchone()
+        return None if row is None else int(row["last_serial"])
+
+    def note_serial(self, device_id: str, serial_no: int) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO device_cursor (device_id, last_serial, updated_at) VALUES (?, ?, ?)
+                ON CONFLICT(device_id) DO UPDATE SET
+                    last_serial = CASE WHEN excluded.last_serial > device_cursor.last_serial THEN excluded.last_serial ELSE device_cursor.last_serial END,
+                    updated_at = excluded.updated_at
+                """,
+                (device_id, int(serial_no), _now()),
+            )
+
+    def pending_events(self) -> list[dict]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT fingerprint, payload FROM events WHERE pushed = 0 ORDER BY created_at"
+            ).fetchall()
+        return [{"fingerprint": row["fingerprint"], "payload": json.loads(row["payload"])} for row in rows]
+
+    def mark_pushed(self, fingerprints: list[str]) -> None:
+        if not fingerprints:
+            return
+        with self._connect() as conn:
+            conn.executemany("UPDATE events SET pushed = 1 WHERE fingerprint = ?", [(item,) for item in fingerprints])
 
     def heartbeat(self, status: str) -> None:
         with self._connect() as conn:

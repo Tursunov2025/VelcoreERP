@@ -24,6 +24,16 @@ class AttendanceDevice(Base):
     last_sync_at = Column(DateTime, nullable=True)
     last_status = Column(String(64), default="never")
     last_error = Column(String(500), default="")
+    name = Column(String(120), default="")
+    port = Column(Integer, default=80)
+    protocol = Column(String(8), default="http")
+    username_encrypted = Column(Text, default="")
+    password_encrypted = Column(Text, default="")
+    probe_path = Column(String(160), default="/ISAPI/System/deviceInfo")
+    enabled = Column(Boolean, default=True)
+    sync_interval_seconds = Column(Integer, default=60)
+    connection_status = Column(String(64), default="never")
+    last_contact_at = Column(DateTime, nullable=True)
     updated_at = Column(DateTime, default=utcnow, onupdate=utcnow)
 
 
@@ -139,6 +149,18 @@ class AttendanceAgentReport(Base):
     last_error = Column(String(500), default="")
     reported_at = Column(DateTime, nullable=True)
     details_json = Column(Text, default="{}")
+
+
+class AttendanceAgentToken(Base):
+    __tablename__ = "attendance_agent_tokens"
+
+    id = Column(Integer, primary_key=True)
+    token_hash = Column(String(64), unique=True, nullable=False)
+    token_prefix = Column(String(12), nullable=False, default="")
+    created_at = Column(DateTime, default=utcnow, nullable=False)
+    created_by = Column(String(100), default="")
+    last_used_at = Column(DateTime, nullable=True)
+    revoked_at = Column(DateTime, nullable=True)
 
 
 class AttendanceReview(Base):

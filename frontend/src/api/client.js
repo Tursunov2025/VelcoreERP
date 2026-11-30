@@ -1803,6 +1803,9 @@ export const api = {
   finishedTripDocumentCreate: (id, body) => request(`/mes/finished-logistics/trips/${id}/documents`, { method: "POST", body: JSON.stringify(body) }),
   finishedTrackingFleet: (params = {}) => { const qs = new URLSearchParams(Object.entries(params).filter(([, value]) => value !== "" && value != null)).toString(); return request(`/mes/finished-logistics/tracking/fleet${qs ? `?${qs}` : ""}`); },
   attendanceStatus: () => request("/attendance/status"),
+  attendanceDeviceSettings: () => request("/attendance/device-settings"),
+  attendanceDeviceSave: (deviceKey, body) => request(`/attendance/devices/${encodeURIComponent(deviceKey)}`, { method: "PUT", body: JSON.stringify(body) }),
+  attendanceDeviceProbe: (deviceKey) => request(`/attendance/devices/${encodeURIComponent(deviceKey)}/probe`, { method: "POST" }),
   attendanceEmployees: () => request("/attendance/employees"),
   attendanceErpUsers: () => request("/attendance/erp-users"),
   attendanceLink: (body) => request("/attendance/links", { method: "POST", body: JSON.stringify(body) }),
@@ -1811,6 +1814,10 @@ export const api = {
   attendanceExceptions: () => request("/attendance/exceptions"),
   attendanceTimesheet: (month) => request(`/attendance/timesheet?month=${encodeURIComponent(month)}`),
   attendanceAgent: () => request("/attendance/agent"),
+  attendanceAgentTokenStatus: () => request("/attendance/agent-token/status"),
+  attendanceAgentTokenCreate: () => request("/attendance/agent-token", { method: "POST" }),
+  attendanceAgentTokenRotate: () => request("/attendance/agent-token/rotate", { method: "POST" }),
+  attendanceAgentTokenDelete: () => request("/attendance/agent-token", { method: "DELETE" }),
   attendanceReviews: () => request("/attendance/reviews"),
 };
 

@@ -83,8 +83,19 @@ class HikvisionReader:
             return device.host
         return self.settings.host
 
+    def _origin(self) -> str:
+        device = self.device
+        protocol = getattr(device, "protocol", None) or "http"
+        port = int(getattr(device, "port", None) or 80)
+        if protocol not in {"http", "https"}:
+            raise IsapiRejected("device protocol is not allowed")
+        default_port = 443 if protocol == "https" else 80
+        if port == default_port:
+            return f"{protocol}://{self._host()}"
+        return f"{protocol}://{self._host()}:{port}"
+
     def _url(self, path: str) -> str:
-        return f"http://{self._host()}{path}?format=json"
+        return f"{self._origin()}{path}?format=json"
 
     def _absolute(self, original: str, clean_path: str) -> str:
         if original.startswith("http://") or original.startswith("https://"):
@@ -92,7 +103,7 @@ class HikvisionReader:
             if parsed.hostname != self._host():
                 raise IsapiRejected("picture URL points at a different host")
             return original
-        return f"http://{self._host()}{clean_path}"
+        return f"{self._origin()}{clean_path}"
 
     @staticmethod
     def _raise_for_status(response: Any, path: str) -> None:

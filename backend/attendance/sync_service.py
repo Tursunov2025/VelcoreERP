@@ -250,6 +250,18 @@ def sync_all(
     any_error = False
     any_ok = False
     for device in settings.resolved_devices():
+        if not getattr(device, "enabled", True):
+            queue.heartbeat_device(device.device_id, device.host, device.role, "disabled", "")
+            reports.append(
+                {
+                    "device_id": device.device_id,
+                    "host": device.host,
+                    "role": device.role,
+                    "status": "disabled",
+                    "device_contacted": False,
+                }
+            )
+            continue
         reader = readers.get(device.device_id)
         error_name = ""
         result = None

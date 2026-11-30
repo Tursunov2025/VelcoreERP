@@ -33,6 +33,11 @@ export default function AttendancePage() {
   const [users, setUsers] = useState([]);
   const [error, setError] = useState("");
   const [link, setLink] = useState({ user_id: "", hikvision_employee_no: "" });
+  const [tokenStatus, setTokenStatus] = useState(null);
+  const [revealedToken, setRevealedToken] = useState("");
+  const [tokenMessage, setTokenMessage] = useState("");
+  const [deviceForms, setDeviceForms] = useState([]);
+  const [deviceMessage, setDeviceMessage] = useState("");
   const month = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Tashkent", year: "numeric", month: "2-digit" }).format(new Date());
 
   useEffect(() => {
@@ -64,7 +69,72 @@ export default function AttendancePage() {
   useEffect(() => {
     if (!canManage) return;
     api.attendanceErpUsers().then((payload) => setUsers(payload.users || [])).catch(() => setUsers([]));
+    api.attendanceAgentTokenStatus().then(setTokenStatus).catch(() => setTokenStatus(null));
+    api.attendanceDeviceSettings().then((payload) => setDeviceForms(payload.devices || [])).catch(() => setDeviceForms([]));
   }, [canManage]);
+
+  function patchDevice(deviceKey, field, value) {
+    setDeviceForms((current) => current.map((item) => (item.device_key === deviceKey ? { ...item, [field]: value } : item)));
+  }
+
+  async function saveDevice(device) {
+    setDeviceMessage("");
+    try {
+      const saved = await api.attendanceDeviceSave(device.device_key, {
+        name: device.name || "",
+        role: device.role,
+        ip: device.ip,
+        port: Number(device.port) || 80,
+        protocol: device.protocol,
+        username: device.username || "",
+        password: device.password || "",
+        probe_path: device.probe_path,
+        enabled: Boolean(device.enabled),
+        sync_interval_seconds: Number(device.sync_interval_seconds) || 60,
+      });
+      setDeviceForms((current) => current.map((item) => (item.device_key === device.device_key ? { ...item, ...saved, username: device.username || "", password: "" } : item)));
+      const status = await api.attendanceStatus();
+      setData((current) => ({ ...current, status }));
+      setDeviceMessage(t("attendance.deviceSaved"));
+    } catch (err) {
+      setDeviceMessage(err.message || t("attendance.empty"));
+    }
+  }
+
+  async function probeDevice(device) {
+    setDeviceMessage("");
+    try {
+      const saved = await api.attendanceDeviceProbe(device.device_key);
+      setDeviceForms((current) => current.map((item) => (item.device_key === device.device_key ? { ...item, ...saved, password: "" } : item)));
+      const status = await api.attendanceStatus();
+      setData((current) => ({ ...current, status }));
+    } catch (err) {
+      setDeviceMessage(err.message || t("attendance.empty"));
+    }
+  }
+
+  async function changeToken(action) {
+    setTokenMessage("");
+    try {
+      const payload = action === "rotate"
+        ? await api.attendanceAgentTokenRotate()
+        : action === "revoke"
+          ? await api.attendanceAgentTokenDelete()
+          : await api.attendanceAgentTokenCreate();
+      setRevealedToken(payload.token || "");
+      const status = { ...payload };
+      delete status.token;
+      setTokenStatus(status);
+    } catch (err) {
+      setTokenMessage(err.message || t("attendance.empty"));
+    }
+  }
+
+  async function copyToken() {
+    if (!revealedToken) return;
+    await navigator.clipboard.writeText(revealedToken);
+    setTokenMessage(t("attendance.tokenCopied"));
+  }
 
   async function saveLink(event) {
     event.preventDefault();
@@ -104,17 +174,63 @@ export default function AttendancePage() {
       {error ? <p className="text-sm text-red-700">{error}</p> : null}
 
       {section === "devices" ? (
-        <div className="grid gap-3 md:grid-cols-2">
-          {devices.length === 0 ? <Empty text={t("attendance.empty")} /> : devices.map((device) => (
-            <Card key={device.device_key} title={`${device.role === "entry" ? t("attendance.entry") : t("attendance.exit")} · ${device.ip}`}>
-              <dl className="grid grid-cols-2 gap-2 text-sm">
-                <dt>ID</dt><dd>{device.device_key}</dd>
-                <dt>Auth</dt><dd>{device.auth_state}</dd>
-                <dt>Sync</dt><dd>{device.last_status}</dd>
-                <dt>Error</dt><dd className="break-all">{device.last_error || "—"}</dd>
-              </dl>
-            </Card>
-          ))}
+        <div className="space-y-3">
+          {deviceMessage ? <p className="text-sm">{deviceMessage}</p> : null}
+          {canManage ? (
+            <div className="grid gap-3 md:grid-cols-2">
+              {deviceForms.map((device) => (
+                <Card key={device.device_key} title={device.name || device.device_key}>
+                  <div className="grid gap-2 text-sm">
+                    <label>{t("attendance.deviceName")}<input className="mt-1 w-full rounded border px-2 py-1" value={device.name || ""} onChange={(event) => patchDevice(device.device_key, "name", event.target.value)} /></label>
+                    <label>{t("attendance.deviceRole")}
+                      <select className="mt-1 w-full rounded border px-2 py-1" value={device.role} onChange={(event) => patchDevice(device.device_key, "role", event.target.value)}>
+                        <option value="entry">{t("attendance.entry")}</option>
+                        <option value="exit">{t("attendance.exit")}</option>
+                      </select>
+                    </label>
+                    <label>{t("attendance.deviceIp")}<input className="mt-1 w-full rounded border px-2 py-1" value={device.ip || ""} onChange={(event) => patchDevice(device.device_key, "ip", event.target.value)} /></label>
+                    <label>{t("attendance.devicePort")}<input type="number" className="mt-1 w-full rounded border px-2 py-1" value={device.port || 80} onChange={(event) => patchDevice(device.device_key, "port", event.target.value)} /></label>
+                    <label>{t("attendance.deviceProtocol")}
+                      <select className="mt-1 w-full rounded border px-2 py-1" value={device.protocol || "http"} onChange={(event) => patchDevice(device.device_key, "protocol", event.target.value)}>
+                        <option value="http">HTTP</option>
+                        <option value="https">HTTPS</option>
+                      </select>
+                    </label>
+                    <label>{t("attendance.deviceLogin")}<input className="mt-1 w-full rounded border px-2 py-1" value={device.username || ""} autoComplete="off" onChange={(event) => patchDevice(device.device_key, "username", event.target.value)} /></label>
+                    <label>{t("attendance.devicePassword")}<input type="password" className="mt-1 w-full rounded border px-2 py-1" value={device.password || ""} autoComplete="new-password" placeholder={device.password_configured ? t("attendance.devicePasswordKeep") : ""} onChange={(event) => patchDevice(device.device_key, "password", event.target.value)} /></label>
+                    <label>{t("attendance.deviceProbePath")}<input className="mt-1 w-full rounded border px-2 py-1" value={device.probe_path || ""} onChange={(event) => patchDevice(device.device_key, "probe_path", event.target.value)} /></label>
+                    <label>{t("attendance.deviceInterval")}<input type="number" className="mt-1 w-full rounded border px-2 py-1" value={device.sync_interval_seconds || 60} onChange={(event) => patchDevice(device.device_key, "sync_interval_seconds", event.target.value)} /></label>
+                    <label className="flex items-center gap-2"><input type="checkbox" checked={Boolean(device.enabled)} onChange={(event) => patchDevice(device.device_key, "enabled", event.target.checked)} />{t("attendance.deviceEnabled")}</label>
+                    <div>{t("attendance.deviceModel")}: {device.model || "—"}</div>
+                    <div>{t("attendance.deviceFirmware")}: {device.firmware || "—"}</div>
+                    <div>{t("attendance.deviceContact")}: {device.last_contact_at || "—"}</div>
+                    <div>{t("attendance.deviceConnection")}: {device.connection_status || "—"}</div>
+                    <div>{t("attendance.deviceSync")}: {device.sync_status || "—"}</div>
+                    <div>{t("attendance.deviceError")}: {device.last_error || "—"}</div>
+                    <div className="flex gap-2">
+                      <button type="button" className="rounded bg-slate-900 px-3 py-1 text-white" onClick={() => saveDevice(device)}>{t("attendance.deviceSave")}</button>
+                      <button type="button" className="rounded border px-3 py-1" onClick={() => probeDevice(device)}>{t("attendance.deviceProbe")}</button>
+                    </div>
+                  </div>
+                </Card>
+              ))}
+            </div>
+          ) : (
+            <div className="grid gap-3 md:grid-cols-2">
+              {devices.length === 0 ? <Empty text={t("attendance.empty")} /> : devices.map((device) => (
+                <Card key={device.device_key} title={`${device.name || device.device_key} · ${device.ip}`}>
+                  <dl className="grid grid-cols-2 gap-2 text-sm">
+                    <dt>{t("attendance.deviceRole")}</dt><dd>{device.role}</dd>
+                    <dt>{t("attendance.devicePort")}</dt><dd>{device.port || 80}</dd>
+                    <dt>{t("attendance.deviceProtocol")}</dt><dd>{device.protocol || "http"}</dd>
+                    <dt>{t("attendance.deviceConnection")}</dt><dd>{device.connection_status || "—"}</dd>
+                    <dt>{t("attendance.deviceSync")}</dt><dd>{device.sync_status || device.last_status || "—"}</dd>
+                    <dt>{t("attendance.deviceError")}</dt><dd className="break-all">{device.last_error || "—"}</dd>
+                  </dl>
+                </Card>
+              ))}
+            </div>
+          )}
         </div>
       ) : null}
 
@@ -216,9 +332,50 @@ export default function AttendancePage() {
 
       {section === "agent" ? (
         <Card title={t("attendance.agent")}>
-          {reports.length === 0 ? <Empty text={t("attendance.empty")} /> : reports.map((row) => (
-            <p key={row.device_key} className="text-sm">{row.device_key} · {row.host} · {row.status} · {row.last_error || "—"} · {row.reported_at || "—"}</p>
-          ))}
+          <div className="mb-4 border-b pb-4 text-sm">
+            <div className="font-semibold">{t("attendance.tokenTitle")}</div>
+            {canManage ? (
+              <div className="mt-2 space-y-2">
+                <div>{tokenStatus?.configured ? t("attendance.tokenConfigured") : t("attendance.tokenMissing")}</div>
+                <div>{t("attendance.tokenPrefix")}: {tokenStatus?.token_prefix || "—"}</div>
+                <div>{t("attendance.tokenCreatedBy")}: {tokenStatus?.created_by || "—"}</div>
+                <div>{t("attendance.tokenCreatedAt")}: {tokenStatus?.created_at || "—"}</div>
+                <div>{t("attendance.tokenLastUsed")}: {tokenStatus?.last_used_at || "—"}</div>
+                <div>{t("attendance.tokenRevokedAt")}: {tokenStatus?.revoked_at || "—"}</div>
+                {tokenStatus?.legacy_env_configured ? <div>{t("attendance.tokenLegacy")}</div> : null}
+                {revealedToken ? (
+                  <div className="rounded-xl border border-amber-300 bg-amber-50 p-3">
+                    <p>{t("attendance.tokenOnce")}</p>
+                    <input readOnly value={revealedToken} className="mt-2 w-full rounded border px-2 py-1 font-mono" onFocus={(event) => event.target.select()} />
+                    <button type="button" className="mt-2 rounded bg-slate-900 px-3 py-1 text-white" onClick={copyToken}>{t("attendance.tokenCopy")}</button>
+                  </div>
+                ) : null}
+                {tokenMessage ? <div>{tokenMessage}</div> : null}
+                <div className="flex flex-wrap gap-2">
+                  {!(tokenStatus?.token_prefix && !tokenStatus?.revoked_at) ? (
+                    <button type="button" className="rounded bg-slate-900 px-3 py-1 text-white" onClick={() => changeToken("create")}>{t("attendance.tokenCreate")}</button>
+                  ) : null}
+                  <button type="button" className="rounded border px-3 py-1" onClick={() => changeToken("rotate")}>{t("attendance.tokenRotate")}</button>
+                  {tokenStatus?.token_prefix && !tokenStatus?.revoked_at ? (
+                    <button type="button" className="rounded border px-3 py-1" onClick={() => changeToken("revoke")}>{t("attendance.tokenRevoke")}</button>
+                  ) : null}
+                </div>
+              </div>
+            ) : (
+              <p className="mt-2 text-slate-500">{t("attendance.tokenForbidden")}</p>
+            )}
+          </div>
+          {reports.length === 0 ? <Empty text={t("attendance.empty")} /> : reports.map((row) => {
+            const details = row.details || {};
+            const online = ["online", "running", "ok", "sync_disabled"].includes(row.status);
+            return (
+              <div key={row.device_key} className="border-t py-3 text-sm">
+                <div className="font-semibold">{row.device_key} · {online ? "ONLINE" : "OFFLINE"} · {row.status}</div>
+                <div>{row.role || "—"} · {row.host || "—"} · {row.reported_at || "—"}</div>
+                <div>Navbat: {details.queue_events ?? "—"} · Serial: {details.last_serial ?? "—"} · Xato: {row.last_error || "—"}</div>
+              </div>
+            );
+          })}
         </Card>
       ) : null}
 

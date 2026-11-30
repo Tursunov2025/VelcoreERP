@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-import hmac
-import os
+import json
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -13,6 +12,16 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
+from attendance.agent_token import accept_bearer, create_token, revoke_token, rotate_token, status_view
+from attendance.device_admin import (
+    DeviceSettingsError,
+    agent_device,
+    manage_device,
+    probe_device,
+    public_device,
+    update_device,
+)
+from attendance.devices import ENTRY_DEVICE_ID, EXIT_DEVICE_ID
 from attendance.calculations import day_rows, timesheet
 from attendance.erp_store import confirm_link, list_erp_users, remember_event, remember_photo_meta, report_agent, upsert_profile
 from attendance.models import (
@@ -49,6 +58,19 @@ class AgentReportBody(BaseModel):
     details: dict = {}
 
 
+class DeviceUpdateBody(BaseModel):
+    name: str = ""
+    role: str
+    ip: str
+    port: int = 80
+    protocol: str = "http"
+    username: str = ""
+    password: str = ""
+    probe_path: str = "/ISAPI/System/deviceInfo"
+    enabled: bool = True
+    sync_interval_seconds: int = 60
+
+
 class AgentIngestBody(BaseModel):
     device_key: str
     host: str
@@ -70,9 +92,11 @@ def _manage(db: Session, user: User) -> None:
     raise HTTPException(status_code=403, detail="Permission required: attendance_manage")
 
 
-def _agent(token: str | None = Header(default=None, alias="X-Attendance-Agent-Token")) -> None:
-    expected = os.getenv("ATTENDANCE_AGENT_TOKEN") or ""
-    if not expected or not token or not hmac.compare_digest(token, expected):
+def _agent(
+    token: str | None = Header(default=None, alias="X-Attendance-Agent-Token"),
+    db: Session = Depends(get_db),
+) -> None:
+    if not accept_bearer(db, token or ""):
         raise HTTPException(status_code=401, detail="Agent token rejected")
 
 
@@ -85,17 +109,7 @@ def status(db: Session = Depends(get_db), user: User = Depends(get_current_user)
     _view(db, user)
     settings = AttendanceSettings.from_env().public_view()
     devices = [
-        {
-            "device_key": row.device_key,
-            "ip": row.ip,
-            "role": row.role,
-            "model": row.model,
-            "firmware": row.firmware,
-            "auth_state": row.auth_state,
-            "last_sync_at": row.last_sync_at.isoformat() if row.last_sync_at else None,
-            "last_status": row.last_status,
-            "last_error": row.last_error,
-        }
+        public_device(row)
         for row in db.query(AttendanceDevice).order_by(AttendanceDevice.device_key).all()
     ]
     return {"settings": settings, "devices": devices, "timezone": "Asia/Tashkent"}
@@ -209,6 +223,92 @@ def month_sheet(month: str = "", db: Session = Depends(get_db), user: User = Dep
     return timesheet(db, chosen)
 
 
+def _known_device(db: Session, device_key: str) -> AttendanceDevice:
+    if device_key not in {ENTRY_DEVICE_ID, EXIT_DEVICE_ID}:
+        raise HTTPException(status_code=404, detail="device_not_found")
+    row = db.query(AttendanceDevice).filter(AttendanceDevice.device_key == device_key).one_or_none()
+    if row is None:
+        raise HTTPException(status_code=404, detail="device_not_found")
+    return row
+
+
+@router.get("/device-settings")
+def device_settings(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    _manage(db, user)
+    rows = db.query(AttendanceDevice).order_by(AttendanceDevice.device_key).all()
+    return {"devices": [manage_device(row) for row in rows]}
+
+
+@router.put("/devices/{device_key}")
+def device_update(device_key: str, body: DeviceUpdateBody, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    _manage(db, user)
+    row = _known_device(db, device_key)
+    changes = body.model_dump() if hasattr(body, "model_dump") else body.dict()
+    try:
+        payload = update_device(db, user.username, row, changes)
+    except DeviceSettingsError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    db.commit()
+    return payload
+
+
+@router.post("/devices/{device_key}/probe")
+def device_probe(device_key: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    _manage(db, user)
+    row = _known_device(db, device_key)
+    import httpx
+
+    try:
+        with httpx.Client(timeout=5.0, follow_redirects=False) as http:
+            payload = probe_device(db, row, http)
+    except DeviceSettingsError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    db.commit()
+    return payload
+
+
+@router.get("/agent/device-config")
+def agent_device_config(db: Session = Depends(get_db), _: None = Depends(_agent)):
+    rows = db.query(AttendanceDevice).order_by(AttendanceDevice.device_key).all()
+    return {"devices": [agent_device(row) for row in rows]}
+
+
+@router.get("/agent-token/status")
+def agent_token_status(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    _manage(db, user)
+    return status_view(db)
+
+
+@router.post("/agent-token")
+def agent_token_create(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    _manage(db, user)
+    try:
+        payload = create_token(db, user.username)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    db.commit()
+    return payload
+
+
+@router.post("/agent-token/rotate")
+def agent_token_rotate(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    _manage(db, user)
+    payload = rotate_token(db, user.username)
+    db.commit()
+    return payload
+
+
+@router.delete("/agent-token")
+def agent_token_delete(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    _manage(db, user)
+    try:
+        payload = revoke_token(db, user.username)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    db.commit()
+    return payload
+
+
 @router.get("/agent")
 def agent_status(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     _view(db, user)
@@ -222,10 +322,19 @@ def agent_status(db: Session = Depends(get_db), user: User = Depends(get_current
                 "status": row.status,
                 "last_error": row.last_error,
                 "reported_at": row.reported_at.isoformat() if row.reported_at else None,
+                "details": _details(row.details_json),
             }
             for row in reports
         ]
     }
+
+
+def _details(raw: str) -> dict:
+    try:
+        value = json.loads(raw or "{}")
+    except json.JSONDecodeError:
+        return {}
+    return value if isinstance(value, dict) else {}
 
 
 @router.get("/reviews")

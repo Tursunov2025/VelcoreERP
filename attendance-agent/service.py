@@ -1,25 +1,30 @@
-"""Windows service wrapper. Installing it does not enable device polling."""
+"""Windows service VelcoreAttendanceAgent. Installing it does not enable device polling."""
 
 from __future__ import annotations
 
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
 
-import agent  # noqa: E402
-
-
-def _service_class():
-    import win32serviceutil
+try:
     import servicemanager
     import win32event
     import win32service
+    import win32serviceutil
+except ImportError:
+    servicemanager = None
+    win32event = None
+    win32service = None
+    win32serviceutil = None
 
+
+if win32serviceutil is not None:
     class AttendanceAgentService(win32serviceutil.ServiceFramework):
         _svc_name_ = "VelcoreAttendanceAgent"
         _svc_display_name_ = "Velcore Attendance Agent"
-        _svc_description_ = "Reads Hikvision attendance when HIKVISION_SYNC_ENABLED is true."
+        _svc_description_ = "Reads Hikvision attendance only when HIKVISION_SYNC_ENABLED is true."
 
         def __init__(self, args):
             win32serviceutil.ServiceFramework.__init__(self, args)
@@ -30,22 +35,27 @@ def _service_class():
             win32event.SetEvent(self.stop_event)
 
         def SvcDoRun(self):
-            servicemanager.LogInfoMsg("Velcore attendance agent starting")
-            agent.main()
+            import agent
 
-    return win32serviceutil, AttendanceAgentService
+            servicemanager.LogInfoMsg("Velcore attendance agent starting")
+
+            def wait_stop(milliseconds: int) -> bool:
+                return win32event.WaitForSingleObject(self.stop_event, milliseconds) == win32event.WAIT_OBJECT_0
+
+            agent.serve(wait_stop)
 
 
 def main() -> None:
-    try:
-        win32serviceutil, service = _service_class()
-    except ImportError:
-        print("pywin32 is not installed. Run: python agent.py")
+    if win32serviceutil is None:
+        print("pywin32 is not installed. Run: python -m pip install pywin32")
         return
-    if len(sys.argv) == 1:
-        print("Usage: python service.py install|start|stop|remove")
+    command = sys.argv[1] if len(sys.argv) > 1 else ""
+    if command in {"install", "update", "remove", "start", "stop", "restart", "debug"} or command.startswith("--"):
+        win32serviceutil.HandleCommandLine(AttendanceAgentService)
         return
-    win32serviceutil.HandleCommandLine(service)
+    servicemanager.Initialize()
+    servicemanager.PrepareToHostSingle(AttendanceAgentService)
+    servicemanager.StartServiceCtrlDispatcher()
 
 
 if __name__ == "__main__":
