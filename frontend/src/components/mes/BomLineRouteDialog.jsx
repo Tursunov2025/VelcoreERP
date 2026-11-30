@@ -150,7 +150,7 @@ export default function BomLineRouteDialog({ templateId, target, onClose, onSave
           >
             Operatsiya qo‘shish
           </button>
-          <button type="button" className="rounded-xl px-4 py-2 font-bold text-white" style={{ background: "var(--brand-button)" }} disabled={busy} onClick={save}>
+          <button type="button" className="min-h-12 rounded-xl px-4 py-2 font-bold text-white" style={{ background: "var(--brand-button)" }} disabled={busy} onClick={save}>
             Saqlash
           </button>
         </div>

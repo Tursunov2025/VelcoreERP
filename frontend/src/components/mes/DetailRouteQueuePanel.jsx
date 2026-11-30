@@ -57,7 +57,7 @@ export default function DetailRouteQueuePanel({ terminal, details, onChanged }) 
           placeholder="Detal QR kodi"
           className="min-h-[44px] min-w-0 flex-1 rounded-xl border bg-[var(--brand-bg)] px-3 text-sm"
         />
-        <button type="submit" className="min-h-[44px] rounded-xl border px-4 text-sm font-semibold">
+        <button type="submit" className="min-h-12 rounded-xl border px-4 text-sm font-semibold">
           Skaner
         </button>
       </form>
@@ -103,7 +103,7 @@ export default function DetailRouteQueuePanel({ terminal, details, onChanged }) 
               {step.detail_qrs?.length ? (
                 <p className="mt-1 font-mono text-xs">{step.detail_qrs.map((qr) => qr.serial_number).join(", ")}</p>
               ) : null}
-              <div className="mt-3 flex flex-wrap gap-2">
+              <div className="mes-detail-actions mt-3 flex flex-wrap gap-2">
                 <button type="button" disabled={busy} onClick={() => act(step, "start")} className="min-h-12 flex-1 basis-36 rounded-xl border px-3 py-2 text-sm font-semibold">Boshlash</button>
                 <button type="button" disabled={busy} onClick={() => act(step, "pause")} className="min-h-12 flex-1 basis-36 rounded-xl border px-3 py-2 text-sm font-semibold">Pauza</button>
                 <button type="button" disabled={busy} onClick={() => act(step, "resume")} className="min-h-12 flex-1 basis-36 rounded-xl border px-3 py-2 text-sm font-semibold">Davom ettirish</button>

@@ -182,4 +182,13 @@ table tbody tr { background-color: var(--brand-table-row); }
     max-height: 90vh;
     overflow-y: auto;
   }
+
+  .mes-detail-actions {
+    position: sticky;
+    bottom: calc(5.5rem + env(safe-area-inset-bottom));
+    z-index: 35;
+    background: var(--brand-card);
+    padding-top: 0.25rem;
+    padding-bottom: 0.25rem;
+  }
 }
