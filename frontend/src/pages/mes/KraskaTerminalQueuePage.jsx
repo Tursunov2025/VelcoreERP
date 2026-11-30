@@ -4,6 +4,8 @@ import { api } from "../../api/client";
 import ErrorAlert from "../../components/ui/ErrorAlert";
 import LoadingSpinner from "../../components/ui/LoadingSpinner";
 import PageHeader from "../../components/ui/PageHeader";
+import TerminalProjectSelector from "../../components/mes/TerminalProjectSelector";
+import DetailRouteQueuePanel from "../../components/mes/DetailRouteQueuePanel";
 import { useAuth } from "../../context/AuthContext";
 import { useLocale } from "../../context/LocaleContext";
 
@@ -62,6 +64,8 @@ export default function KraskaTerminalQueuePage() {
       ]);
       setData({
         jobs: queue.jobs || [],
+        stage: queue.stage || null,
+        details: queue.details || [],
         waiting_jobs: dashboard.waiting_jobs ?? 0,
         active_jobs: dashboard.active_jobs ?? 0,
         drying_jobs: dashboard.drying_jobs ?? 0,
@@ -107,6 +111,11 @@ export default function KraskaTerminalQueuePage() {
         <StatCard label={t("mes.kraskaDryingJobs")} value={data.drying_jobs} accent="#9333ea" />
         <StatCard label={t("mes.kraskaCompletedToday")} value={data.completed_today} accent="#16a34a" />
       </div>
+
+      {data.stage?.id ? (
+        <TerminalProjectSelector stageId={data.stage.id} onSelected={load} />
+      ) : null}
+      <DetailRouteQueuePanel terminal="kraska" details={data.details || []} onChanged={load} />
 
       {loading && data.jobs.length === 0 ? <LoadingSpinner /> : null}
       <ErrorAlert message={error} onRetry={load} />

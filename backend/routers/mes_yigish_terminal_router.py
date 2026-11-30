@@ -7,6 +7,8 @@ from sqlalchemy.orm import Session
 from auth.deps import get_current_user
 from database import get_db
 from models import MesTerminalBrigade, MesTerminalBrigadeAssignment, MesTerminalBrigadeMember, ProjectProductionOperation, User, MesProductionStage
+from services.mes_terminal_common import filter_terminal_queue_by_project, selected_terminal_project_id
+from services.terminal_detail_routes import bind_detail_actions, queue_details
 from services.production_brigades import (
     attach_participants_to_operation,
     brigade_assigned_to_stage,
@@ -24,7 +26,11 @@ from services.mes_yigish_terminal import (
     start_yigish_job,
     update_yigish_quantities,
 )
-from services.permissions import require_project_job_permission, user_has_permission
+from services.permissions import (
+    require_project_job_permission,
+    require_terminal_project_context,
+    user_has_permission,
+)
 
 router = APIRouter(prefix="/mes/terminal/yigish", tags=["mes-terminal-yigish"])
 
@@ -81,19 +87,30 @@ def _require_yigish_project_execution(
     job,
     stage_id: int,
 ) -> None:
-    # Root / explicitly authorized project users keep the canonical gate.
+    # Project jobs must match the project selected for this terminal.
+    require_project_job_permission(
+        db,
+        user,
+        job,
+        "production_projects_execute",
+        terminal_stage_id=stage_id,
+    )
+
+    # Cancelled projects cannot receive terminal work.
+    if getattr(getattr(job, "project", None), "status", None) == "cancelled":
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "project_cancelled",
+                "message": "Cancelled project cannot accept terminal work",
+            },
+        )
+
+    # Explicitly authorized project users can execute after context validation.
     if user_has_permission(db, user, "production_projects_execute"):
-        if getattr(getattr(job, "project", None), "status", None) == "cancelled":
-            raise HTTPException(
-                status_code=409,
-                detail={
-                    "code": "project_cancelled",
-                    "message": "Cancelled project cannot accept terminal work",
-                },
-            )
         return
 
-    # Otherwise execution is granted only through the active Yig‘ish brigade.
+    # Other users must belong to the active brigade assigned to this step.
     step = next(
         (row for row in (job.route_steps or []) if row.stage_id == stage_id),
         None,
@@ -102,15 +119,6 @@ def _require_yigish_project_execution(
         raise HTTPException(
             status_code=403,
             detail="Job hali Yig‘ish brigadasiga biriktirilmagan",
-        )
-
-    if getattr(getattr(job, "project", None), "status", None) == "cancelled":
-        raise HTTPException(
-            status_code=409,
-            detail={
-                "code": "project_cancelled",
-                "message": "Cancelled project cannot accept terminal work",
-            },
         )
 
     brigade = brigade_assigned_to_stage(
@@ -125,7 +133,6 @@ def _require_yigish_project_execution(
         )
 
     is_brigadier = brigade.brigadier_user_id == user.id
-
     is_member = (
         db.query(MesTerminalBrigadeMember.id)
         .filter(
@@ -161,7 +168,6 @@ def yigish_brigade(
     except ValueError as exc:
         # Terminal foydalanuvchisi worker bo‘lishi ham mumkin.
         # Bunday holatda uning faol brigadaga a’zo ekanini topamiz.
-        from models import MesTerminalBrigadeMember
 
         membership = (
             db.query(MesTerminalBrigadeMember)
@@ -251,7 +257,14 @@ def yigish_queue(
     _require_yigish_terminal(db, user)
     stage = _yigish_stage_or_404(db)
     jobs = list_yigish_queue(db, stage.id)
-    return {"stage": {"id": stage.id, "name": stage.name, "department": stage.department}, "jobs": jobs}
+    selected_project_id = selected_terminal_project_id(db, user, stage.id)
+    jobs = filter_terminal_queue_by_project(jobs, selected_project_id)
+    return {
+        "stage": {"id": stage.id, "name": stage.name, "department": stage.department},
+        "jobs": jobs,
+        "details": queue_details(db, selected_project_id, ("YIGISH",)),
+        "selected_project_id": selected_project_id,
+    }
 
 
 @router.get("/jobs/{job_id}")
@@ -265,6 +278,7 @@ def yigish_job_detail(
     job = load_job(db, job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
+    require_terminal_project_context(db, user, job, stage.id)
     return serialize_terminal_job(job, stage.id, include_bom=True)
 
 
@@ -279,6 +293,10 @@ def yigish_accept_job(
     job = load_job(db, job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
+    require_project_job_permission(
+        db, user, job, "production_projects_execute",
+        terminal_stage_id=stage.id,
+    )
     if getattr(getattr(job, "project", None), "status", None) == "cancelled":
         raise HTTPException(
             status_code=409,
@@ -328,6 +346,7 @@ def yigish_start_job(
     try:
         start_yigish_job(db, job, stage.id, user.username)
     except ValueError as exc:
+        db.rollback()
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     db.commit()
     return serialize_terminal_job(load_job(db, job_id), stage.id, include_bom=True)
@@ -437,3 +456,6 @@ def yigish_update_quantities(
         for line in (load_job(db, job_id).bom_lines or []) if float(line.completed_quantity or 0) - float(line.allocated_quantity or 0) - float(line.surplus_stocked_quantity or 0) > 0
     ]
     return payload
+
+bind_detail_actions(router, require_access=_require_yigish_terminal, operation_codes=("YIGISH",))
+

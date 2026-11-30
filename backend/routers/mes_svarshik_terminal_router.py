@@ -20,6 +20,8 @@ from services.mes_svarshik_terminal import (
     welding_stage_ids,
 )
 from services.permissions import require_project_job_permission, user_has_permission
+from services.mes_terminal_common import filter_terminal_queue_by_project, selected_terminal_project_id
+from services.terminal_detail_routes import bind_detail_actions, queue_details
 from services.production_brigades import (
     brigade_assigned_to_stage,
     resolve_brigade_for_brigadier,
@@ -96,10 +98,15 @@ def svarshik_queue(
     _require_svarshik_terminal(db, user)
     stages = _welding_stages_or_503(db)
     ids = {s.id for s in stages}
-    jobs = list_welding_queue(db, ids)
+    primary = stages[0]
+    selected_project_id = selected_terminal_project_id(db, user, primary.id)
+    jobs = filter_terminal_queue_by_project(list_welding_queue(db, ids), selected_project_id)
     return {
+        "stage": {"id": primary.id, "name": primary.name, "department": primary.department},
         "stages": [{"id": s.id, "name": s.name, "department": s.department} for s in stages],
         "jobs": jobs,
+        "details": queue_details(db, selected_project_id, ("SVARKA",)),
+        "selected_project_id": selected_project_id,
     }
 
 
@@ -225,3 +232,6 @@ def svarshik_update_quantities(
     result = serialize_terminal_job(load_job(db, job_id), ids, include_bom=True)
     result["auto_completed"] = auto_completed
     return result
+
+
+bind_detail_actions(router, require_access=_require_svarshik_terminal, operation_codes=("SVARKA",))

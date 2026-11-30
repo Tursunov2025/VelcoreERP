@@ -1,7 +1,14 @@
 from sqlalchemy.orm import Session
 
-from constants import ALL_PERMISSION_KEYS, DEFAULT_OPERATOR_PERMISSIONS, LLP_PERMISSIONS, MES_PERMISSIONS
+from constants import (
+    ALL_PERMISSION_KEYS,
+    DEFAULT_OPERATOR_PERMISSIONS,
+    LLP_PERMISSIONS,
+    MES_PERMISSIONS,
+    PRODUCTION_PROJECT_PERMISSIONS,
+)
 from models import Role, RolePermission, User, UserPermission
+from services.production_brigades import user_has_brigade_terminal_access
 
 
 def require_terminal_project_context(db: Session, user: User, job, stage_id: int) -> None:
@@ -36,7 +43,13 @@ def require_terminal_project_context(db: Session, user: User, job, stage_id: int
         )
 
 
-def require_project_job_permission(db: Session, user: User, job, key: str) -> None:
+def require_project_job_permission(
+    db: Session,
+    user: User,
+    job,
+    key: str,
+    terminal_stage_id: int | None = None,
+) -> None:
     """Require the project-side half of a terminal permission intersection.
 
     Terminal routers continue to enforce their own MES permission. Standalone
@@ -45,6 +58,41 @@ def require_project_job_permission(db: Session, user: User, job, key: str) -> No
     if not getattr(job, "project_id", None):
         return
     from fastapi import HTTPException
+
+    # Prevent project jobs from being executed under another
+    # project's selected terminal context.
+    if terminal_stage_id is not None:
+        from services.mes_terminal_common import selected_terminal_project_id
+
+        selected_project_id = selected_terminal_project_id(
+            db, user, terminal_stage_id
+        )
+        if selected_project_id is None or int(selected_project_id) != int(job.project_id):
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    "code": "terminal_project_mismatch",
+                    "message": "Avval ushbu terminalda kerakli loyihani tanlang.",
+                },
+            )
+
+    # A brigadier assigned to this exact terminal is allowed to execute
+    # terminal work without a separate project-side execute permission.
+    if terminal_stage_id is not None and user_has_brigade_terminal_access(
+        db,
+        user_id=user.id,
+        stage_id=terminal_stage_id,
+    ):
+        if getattr(getattr(job, "project", None), "status", None) == "cancelled":
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "project_cancelled",
+                    "message": "Cancelled project cannot accept terminal work",
+                },
+            )
+        return
+
     if not user_has_permission(db, user, key):
         raise HTTPException(
             status_code=403,
@@ -91,6 +139,16 @@ def get_user_permissions(db: Session, user: User) -> dict[str, bool]:
     for role_permission in role_rows:
         if role_permission.permission_key in ALL_PERMISSION_KEYS:
             perms[role_permission.permission_key] = bool(role_permission.enabled)
+
+    # Admin manages production projects. Keys already stored on the role stay
+    # as saved, including an explicit denial. Only keys missing from an older
+    # role row set receive the canonical grant. This does not grant GPS,
+    # finance, or logistics management.
+    if user.role == "admin":
+        explicit = {row.permission_key for row in role_rows}
+        for key in PRODUCTION_PROJECT_PERMISSIONS:
+            if key not in explicit:
+                perms[key] = True
 
     # Explicit per-user grants/denials intentionally override role defaults.
     for row in rows:

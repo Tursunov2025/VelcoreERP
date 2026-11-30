@@ -40,6 +40,9 @@ export default function LazerTerminalJobPage() {
   const [toast, setToast] = useState("");
   const [surplus, setSurplus] = useState([]);
   const [confirmingSurplus, setConfirmingSurplus] = useState([]);
+  const [brigade, setBrigade] = useState(null);
+  const [selectedWorkerIds, setSelectedWorkerIds] = useState([]);
+  const [showWorkerModal, setShowWorkerModal] = useState(false);
 
   const load = useCallback(async () => {
     if (!canUse) return;
@@ -63,6 +66,23 @@ export default function LazerTerminalJobPage() {
     load();
   }, [load]);
 
+  const loadBrigade = useCallback(async () => {
+    if (!canUse) return;
+
+    try {
+      const data = await api.mesLazerBrigade();
+      setBrigade(data);
+      if (data?.message) setError(data.message);
+    } catch (e) {
+      setBrigade(null);
+      if (e.status === 403) setError(e.message || "Bu terminalga ruxsat yo‘q");
+    }
+  }, [canUse]);
+
+  useEffect(() => {
+    loadBrigade();
+  }, [loadBrigade]);
+
   const stepState = job?.lazer_step?.state || job?.step_state || "pending_accept";
   const isCompleted = stepState === "completed";
 
@@ -70,7 +90,9 @@ export default function LazerTerminalJobPage() {
   const canStart = stepState === "accepted";
   const canEnterQty = stepState === "in_progress";
   const canComplete =
-    stepState === "in_progress" && Number(job?.overall_progress_pct || 0) >= 100;
+    stepState === "in_progress" &&
+    Number(job?.overall_progress_pct || 0) >= 100 &&
+    Boolean(brigade?.is_brigadier);
 
   const dirtyLines = useMemo(() => {
     if (!job?.laser_parts) return [];
@@ -82,15 +104,47 @@ export default function LazerTerminalJobPage() {
   }, [job, quantities]);
 
   const runAction = async (action) => {
+    if (action === "complete") {
+      setSelectedWorkerIds([]);
+      setShowWorkerModal(true);
+      return;
+    }
+
     setBusy(true);
     setToast("");
     try {
       let updated;
       if (action === "accept") updated = await api.mesLazerAcceptJob(id);
       else if (action === "start") updated = await api.mesLazerStartJob(id);
-      else if (action === "complete") updated = await api.mesLazerCompleteJob(id);
       setJob(updated);
       setToast(t(`mes.lazerAction_${action}`));
+    } catch (e) {
+      setToast(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const submitCompletion = async () => {
+    if (!selectedWorkerIds.length) {
+      setToast("Bajargan ishchini kamida bittasini tanlang.");
+      return;
+    }
+
+    setBusy(true);
+    setToast("");
+
+    try {
+      const updated = await api.mesLazerCompleteJob(
+        id,
+        selectedWorkerIds
+      );
+
+      setJob(updated);
+      setShowWorkerModal(false);
+      setSelectedWorkerIds([]);
+      setToast("Lazer topshirig‘i ishchilar bilan yakunlandi.");
+      await loadBrigade();
     } catch (e) {
       setToast(e.message);
     } finally {
@@ -130,7 +184,7 @@ export default function LazerTerminalJobPage() {
   if (!job) return <ErrorAlert message={error || "Not found"} />;
 
   return (
-    <div className="pb-36">
+    <div className="pb-56 md:pb-8">
       <BackButton fallback="/mes/terminal/lazer" label={t("mes.lazerTerminal")} className="mb-4" />
 
       <div className="rounded-2xl border bg-[var(--brand-card)] p-4 sm:p-6">
@@ -235,7 +289,7 @@ export default function LazerTerminalJobPage() {
       </div>
 
       {!isCompleted ? (
-        <div className="fixed bottom-0 left-0 right-0 z-30 border-t bg-[var(--brand-card)] p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] shadow-lg md:static md:mt-4 md:rounded-2xl md:border md:p-4 md:shadow-none">
+        <div className="mes-action-bar">
           <div className="mx-auto flex max-w-3xl flex-col gap-2 sm:flex-row">
             {canAccept ? (
               <button
@@ -276,6 +330,90 @@ export default function LazerTerminalJobPage() {
           {t("mes.lazerStageDone")}
         </p>
       )}
+
+      {showWorkerModal && brigade ? (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-3 sm:items-center">
+          <div className="w-full max-w-md rounded-3xl bg-[var(--brand-card)] p-6 shadow-2xl">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-xl font-black">Bajargan ishchilarni tanlang</h3>
+                <p className="mt-1 text-sm text-[var(--brand-muted)]">
+                  Brigada: {brigade.brigade?.name || brigade.name || "—"}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setShowWorkerModal(false)}
+                className="rounded-xl border px-3 py-2 text-sm font-bold"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="mt-5 space-y-2">
+              {(brigade.members || []).length === 0 ? (
+                <p className="rounded-2xl border p-4 text-center text-sm text-[var(--brand-muted)]">
+                  Brigadada faol ishchilar topilmadi.
+                </p>
+              ) : (
+                (brigade.members || []).map((worker) => {
+                  const workerId = Number(worker.user_id ?? worker.id);
+                  const selected = selectedWorkerIds.includes(workerId);
+
+                  return (
+                    <label
+                      key={workerId}
+                      className="flex cursor-pointer items-center gap-3 rounded-2xl border p-4"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={selected}
+                        disabled={busy}
+                        onChange={() =>
+                          setSelectedWorkerIds((prev) =>
+                            selected
+                              ? prev.filter((id) => id !== workerId)
+                              : [...prev, workerId]
+                          )
+                        }
+                        className="h-5 w-5"
+                      />
+                      <div>
+                        <p className="font-bold">
+                          {worker.full_name || worker.username || "—"}
+                        </p>
+                        <p className="text-xs text-[var(--brand-muted)]">
+                          {worker.employee_id || worker.position || ""}
+                        </p>
+                      </div>
+                    </label>
+                  );
+                })
+              )}
+            </div>
+
+            <div className="mt-5 flex gap-2">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setShowWorkerModal(false)}
+                className="min-h-[52px] flex-1 rounded-2xl border text-sm font-bold disabled:opacity-60"
+              >
+                Bekor qilish
+              </button>
+              <button
+                type="button"
+                disabled={busy || !selectedWorkerIds.length}
+                onClick={submitCompletion}
+                className="min-h-[52px] flex-1 rounded-2xl bg-green-600 px-4 text-sm font-bold text-white disabled:opacity-50"
+              >
+                {busy ? "Saqlanmoqda..." : `Bajardim (${selectedWorkerIds.length})`}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       {error ? <ErrorAlert message={error} className="mt-4" /> : null}
       {surplus.length ? <div className="fixed inset-0 z-50 flex items-end bg-black/50 p-3 sm:items-center sm:justify-center"><div className="w-full max-w-md rounded-3xl bg-[var(--brand-card)] p-6"><h3 className="font-black">{t("mes.surplusDetail")}</h3>{surplus.map((line) => { const confirming = confirmingSurplus.includes(line.bom_line_id); return <div key={line.bom_line_id} className="mt-3 rounded-2xl border p-3"><p className="font-bold">{t("mes.surplusQuestion", { code: line.part_number, quantity: line.surplus_quantity })}</p><div className="mt-3 flex gap-2"><button disabled={confirming} onClick={async () => { setConfirmingSurplus((x) => [...x, line.bom_line_id]); try { await api.warehouseDetailStockIn(id, line.bom_line_id, line.surplus_quantity); setSurplus((x) => x.filter((a) => a.bom_line_id !== line.bom_line_id)); setToast(t("mes.surplusAdded")); } catch (e) { setToast(e.message); } finally { setConfirmingSurplus((x) => x.filter((value) => value !== line.bom_line_id)); } }} className="rounded-xl bg-[var(--brand-button)] px-3 py-2 text-sm font-bold text-white disabled:opacity-60">{confirming ? t("common.saving") : t("mes.addSurplus")}</button><button disabled={confirming} onClick={() => setSurplus((x) => x.filter((a) => a.bom_line_id !== line.bom_line_id))} className="rounded-xl border px-3 py-2 text-sm disabled:opacity-60">{t("common.no")}</button></div></div>; })}</div></div> : null}

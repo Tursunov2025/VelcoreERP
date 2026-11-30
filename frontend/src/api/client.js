@@ -297,6 +297,8 @@ export const api = {
   traceabilityBatchLabelPdfUrl: () => `${API_BASE}/traceability/passports/batch/labels.pdf`,
   traceabilityBatchExcelUrl: () => `${API_BASE}/traceability/passports/batch/export.xlsx`,
   publicProductPassport: (token) => request(`/track/product/${encodeURIComponent(token)}`),
+  publicDetailTrack: (token) => request(`/track/detail-data/${encodeURIComponent(token)}`),
+  publicProjectPassport: (token) => request(`/track/project/${encodeURIComponent(token)}`),
   login: async (body) => {
     await ensureApiBase();
     const url = `${getApiBase()}/auth/login`;
@@ -535,6 +537,9 @@ export const api = {
   adminRestoreOrder: (id) =>
     request(`/admin/orders/${id}/restore`, { method: "POST" }),
 
+  adminGetGpsSettings: () => request("/admin/settings/gps"),
+  adminUpdateGpsSettings: (body) =>
+    request("/admin/settings/gps", { method: "PUT", body: JSON.stringify(body) }),
   adminGetSystemSettings: () => request("/admin/settings/system"),
   adminUpdateSystemSettings: (body) =>
     request("/admin/settings/system", { method: "PUT", body: JSON.stringify(body) }),
@@ -722,6 +727,11 @@ export const api = {
   },
   llpUpdateDocument: (id, body) =>
     request(`/llp/documents/${id}`, { method: "PUT", body: JSON.stringify(body) }),
+  llpSaveWorkbook: (id, body) =>
+    request(`/llp/documents/${id}/workbook`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
   llpDeleteDocument: (id) => request(`/llp/documents/${id}`, { method: "DELETE" }),
   llpMarkRead: (id) => request(`/llp/documents/${id}/read`, { method: "POST" }),
 
@@ -853,9 +863,9 @@ export const api = {
   gpsDashboard: () => request("/gps/dashboard"),
 
   // Professional GPS monitoring
-  gpsTrackingFleet: (vehicleId = null) => {
+  gpsTrackingFleet: (vehicleId = null, options = {}) => {
     const query = vehicleId ? `?vehicle_id=${encodeURIComponent(vehicleId)}` : "";
-    return request(`/mes/finished-logistics/tracking/fleet${query}`);
+    return request(`/mes/finished-logistics/tracking/fleet${query}`, options);
   },
 
   gpsTrackingHistory: (vehicleId, from, to) =>
@@ -906,6 +916,21 @@ export const api = {
     return request(`/mes/templates?${q.toString()}`);
   },
   mesGetTemplate: (id) => request(`/mes/templates/${id}`),
+  mesGetTemplateLinks: (id, includeInactive = true) =>
+    request(`/mes/templates/${id}/links?include_inactive=${includeInactive}`),
+  mesAddTemplateLink: (id, body) =>
+    request(`/mes/templates/${id}/links`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  mesUpdateTemplateLink: (id, linkId, body) =>
+    request(`/mes/templates/${id}/links/${linkId}`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+  mesDeleteTemplateLink: (id, linkId) =>
+    request(`/mes/templates/${id}/links/${linkId}`, { method: "DELETE" }),
+
   mesCreateTemplate: (body) =>
     request("/mes/templates", { method: "POST", body: JSON.stringify(body) }),
   mesUpdateTemplate: (id, body) =>
@@ -921,6 +946,23 @@ export const api = {
     form.append("file", file);
     return request(`/mes/templates/${id}/image`, { method: "POST", body: form });
   },
+
+  mesGetTemplateImages: (id) =>
+    request(`/mes/templates/${id}/images`),
+  mesUpdateTemplateImageZoom: (tid, iid, zoom) =>
+    request(`/mes/templates/${tid}/images/${iid}/zoom`, {
+      method: "PUT",
+      body: JSON.stringify({ zoom }),
+    }),
+  mesUploadTemplateImages: (id, files) => {
+    const form = new FormData();
+    files.forEach((file) => form.append("files", file));
+    return request(`/mes/templates/${id}/images`, { method: "POST", body: form });
+  },
+  mesSetPrimaryTemplateImage: (tid, iid) =>
+    request(`/mes/templates/${tid}/images/${iid}/primary`, { method: "PUT" }),
+  mesDeleteTemplateImage: (tid, iid) =>
+    request(`/mes/templates/${tid}/images/${iid}`, { method: "DELETE" }),
 
   mesGetTemplateBom: (templateId) => request(`/mes/templates/${templateId}/bom`),
   mesAddBomLine: (templateId, body) =>
@@ -940,6 +982,32 @@ export const api = {
       method: "PUT",
       body: JSON.stringify({ lines }),
     }),
+  mesGetTemplateDispatch: (templateId) =>
+    request(`/mes/templates/${templateId}/dispatch`),
+
+  mesAddDispatchLine: (templateId, body) =>
+    request(`/mes/templates/${templateId}/dispatch`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  mesUpdateDispatchLine: (templateId, lineId, body) =>
+    request(`/mes/templates/${templateId}/dispatch/${lineId}`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+
+  mesDeleteDispatchLine: (templateId, lineId) =>
+    request(`/mes/templates/${templateId}/dispatch/${lineId}`, {
+      method: "DELETE",
+    }),
+
+  mesReorderDispatchLines: (templateId, lines) =>
+    request(`/mes/templates/${templateId}/dispatch/reorder`, {
+      method: "PUT",
+      body: JSON.stringify({ lines }),
+    }),
+
   mesGetTemplateYigish: (templateId) =>
     request(`/mes/templates/${templateId}/yigish`),
 
@@ -957,6 +1025,23 @@ export const api = {
 
   mesDeleteYigishLine: (templateId, lineId) =>
     request(`/mes/templates/${templateId}/yigish/${lineId}`, {
+      method: "DELETE",
+    }),
+
+  mesAddYigishAccessory: (templateId, lineId, body) =>
+    request(`/mes/templates/${templateId}/yigish/${lineId}/accessories`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  mesUpdateYigishAccessory: (templateId, lineId, accessoryId, body) =>
+    request(`/mes/templates/${templateId}/yigish/${lineId}/accessories/${accessoryId}`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+
+  mesDeleteYigishAccessory: (templateId, lineId, accessoryId) =>
+    request(`/mes/templates/${templateId}/yigish/${lineId}/accessories/${accessoryId}`, {
       method: "DELETE",
     }),
 
@@ -1013,6 +1098,28 @@ export const api = {
     request(`/mes/stages/${id}`, { method: "PUT", body: JSON.stringify(body) }),
   mesDeleteStage: (id) => request(`/mes/stages/${id}`, { method: "DELETE" }),
 
+  mesGetRouteLibrary: () => request("/mes/route-library"),
+  mesSaveBomLineRoute: (templateId, lineId, body) =>
+    request(`/mes/templates/${templateId}/bom/${lineId}/route`, { method: "POST", body: JSON.stringify(body) }),
+  mesAssignBomLineRoute: (templateId, lineId, libraryId) =>
+    request(`/mes/templates/${templateId}/bom/${lineId}/route/assign`, { method: "POST", body: JSON.stringify({ library_id: libraryId }) }),
+  mesSaveYigishLineRoute: (templateId, lineId, body) =>
+    request(`/mes/templates/${templateId}/yigish/${lineId}/route`, { method: "POST", body: JSON.stringify(body) }),
+  mesAssignYigishLineRoute: (templateId, lineId, libraryId) =>
+    request(`/mes/templates/${templateId}/yigish/${lineId}/route/assign`, { method: "POST", body: JSON.stringify({ library_id: libraryId }) }),
+  mesSaveRouteToLibrary: (templateId, routeId, body) =>
+    request(`/mes/route-library/from-template/${templateId}/${routeId}`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  mesApplyRouteFromLibrary: (templateId, libraryId) =>
+    request(`/mes/templates/${templateId}/routes/from-library/${libraryId}`, {
+      method: "POST",
+    }),
+  mesCopyRouteFromTemplate: (templateId, sourceTemplateId, sourceRouteId) =>
+    request(`/mes/templates/${templateId}/routes/copy-from-template/${sourceTemplateId}/${sourceRouteId}`, {
+      method: "POST",
+    }),
   mesGetTemplateRoutes: (templateId) => request(`/mes/templates/${templateId}/routes`),
   mesGetTemplateRoute: (templateId, routeId) =>
     request(`/mes/templates/${templateId}/routes/${routeId}`),
@@ -1089,6 +1196,8 @@ export const api = {
     return request(`/mes/jobs?${q.toString()}`);
   },
   mesGetJob: (id) => request(`/mes/jobs/${id}`),
+  mesArchiveJob: (id) => request(`/mes/jobs/${id}`, { method: "DELETE" }),
+  mesRestoreJob: (id) => request(`/mes/jobs/${id}/restore`, { method: "POST" }),
   mesCreateJob: (body) =>
     request("/mes/jobs", { method: "POST", body: JSON.stringify(body) }),
   mesUpdateJob: (id, body) =>
@@ -1113,15 +1222,43 @@ export const api = {
     }),
 
   mesLazerQueue: () => request("/mes/terminal/lazer/queue"),
+  mesDetailRouteAction: (terminal, stepId, action, body) =>
+    request(`/mes/terminal/${terminal}/detail-steps/${stepId}/${action}`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  mesDetailRouteScan: (terminal, token) =>
+    request(`/mes/terminal/${terminal}/detail-qr/${encodeURIComponent(token)}`),
   mesLazerJob: (id) => request(`/mes/terminal/lazer/jobs/${id}`),
+  mesLazerBrigade: () => request("/mes/terminal/lazer/brigade"),
   mesLazerAcceptJob: (id) =>
     request(`/mes/terminal/lazer/jobs/${id}/accept`, { method: "POST" }),
   mesLazerStartJob: (id) =>
     request(`/mes/terminal/lazer/jobs/${id}/start`, { method: "POST" }),
-  mesLazerCompleteJob: (id) =>
-    request(`/mes/terminal/lazer/jobs/${id}/complete`, { method: "POST" }),
+  mesLazerCompleteJob: (id, workerUserIds = []) =>
+    request(`/mes/terminal/lazer/jobs/${id}/complete`, {
+      method: "POST",
+      body: JSON.stringify({ worker_user_ids: workerUserIds }),
+    }),
   mesLazerUpdateQuantities: (id, lines) =>
     request(`/mes/terminal/lazer/jobs/${id}/quantities`, {
+      method: "PUT",
+      body: JSON.stringify({ lines }),
+    }),
+  mesProbivkaQueue: () => request("/mes/terminal/probivka/queue"),
+  mesProbivkaBrigade: () => request("/mes/terminal/probivka/brigade"),
+  mesProbivkaJob: (id) => request(`/mes/terminal/probivka/jobs/${id}`),
+  mesProbivkaAcceptJob: (id) =>
+    request(`/mes/terminal/probivka/jobs/${id}/accept`, { method: "POST" }),
+  mesProbivkaStartJob: (id) =>
+    request(`/mes/terminal/probivka/jobs/${id}/start`, { method: "POST" }),
+  mesProbivkaCompleteJob: (id, workerUserIds = []) =>
+    request(`/mes/terminal/probivka/jobs/${id}/complete`, {
+      method: "POST",
+      body: JSON.stringify({ worker_user_ids: workerUserIds }),
+    }),
+  mesProbivkaUpdateQuantities: (id, lines) =>
+    request(`/mes/terminal/probivka/jobs/${id}/quantities`, {
       method: "PUT",
       body: JSON.stringify({ lines }),
     }),
@@ -1178,6 +1315,21 @@ export const api = {
         worker_user_ids: workerUserIds,
       }),
     }),
+  mesLaminatBrigade: () => request("/mes/terminal/laminat/brigade"),
+  mesLaminatQueue: () => request("/mes/terminal/laminat/queue"),
+  mesLaminatJob: (id) => request(`/mes/terminal/laminat/jobs/${id}`),
+  mesLaminatAcceptJob: (id) =>
+    request(`/mes/terminal/laminat/jobs/${id}/accept`, { method: "POST" }),
+  mesLaminatStartJob: (id) =>
+    request(`/mes/terminal/laminat/jobs/${id}/start`, { method: "POST" }),
+  mesLaminatUpdateLines: (id, lines) =>
+    request(`/mes/terminal/laminat/jobs/${id}/lines`, {
+      method: "PUT",
+      body: JSON.stringify({ lines }),
+    }),
+  mesLaminatCompleteJob: (id) =>
+    request(`/mes/terminal/laminat/jobs/${id}/complete`, { method: "POST" }),
+
   mesYigishUpdateQuantities: (id, lines) =>
     request(`/mes/terminal/yigish/jobs/${id}/quantities`, {
       method: "PUT",
@@ -1187,14 +1339,39 @@ export const api = {
   mesSvarshikDashboard: () => request("/mes/terminal/svarshik/dashboard"),
   mesSvarshikQueue: () => request("/mes/terminal/svarshik/queue"),
   mesSvarshikJob: (id) => request(`/mes/terminal/svarshik/jobs/${id}`),
+  mesSvarshikBrigade: () => request("/mes/terminal/svarshik/brigade"),
   mesSvarshikAcceptJob: (id) =>
     request(`/mes/terminal/svarshik/jobs/${id}/accept`, { method: "POST" }),
   mesSvarshikStartJob: (id) =>
     request(`/mes/terminal/svarshik/jobs/${id}/start`, { method: "POST" }),
-  mesSvarshikCompleteJob: (id) =>
-    request(`/mes/terminal/svarshik/jobs/${id}/complete`, { method: "POST" }),
+  mesSvarshikCompleteJob: (id, workerUserIds = []) =>
+    request(`/mes/terminal/svarshik/jobs/${id}/complete`, {
+      method: "POST",
+      body: JSON.stringify({
+        worker_user_ids: workerUserIds,
+      }),
+    }),
   mesSvarshikUpdateQuantities: (id, lines) =>
     request(`/mes/terminal/svarshik/jobs/${id}/quantities`, {
+      method: "PUT",
+      body: JSON.stringify({ lines }),
+    }),
+
+  mesTemirTozalashDashboard: () => request("/mes/terminal/temir-tozalash/dashboard"),
+  mesTemirTozalashQueue: () => request("/mes/terminal/temir-tozalash/queue"),
+  mesTemirTozalashJob: (id) => request(`/mes/terminal/temir-tozalash/jobs/${id}`),
+  mesTemirTozalashBrigade: () => request("/mes/terminal/temir-tozalash/brigade"),
+  mesTemirTozalashAcceptJob: (id) =>
+    request(`/mes/terminal/temir-tozalash/jobs/${id}/accept`, { method: "POST" }),
+  mesTemirTozalashStartJob: (id) =>
+    request(`/mes/terminal/temir-tozalash/jobs/${id}/start`, { method: "POST" }),
+  mesTemirTozalashCompleteJob: (id, workerUserIds = []) =>
+    request(`/mes/terminal/temir-tozalash/jobs/${id}/complete`, {
+      method: "POST",
+      body: JSON.stringify({ worker_user_ids: workerUserIds }),
+    }),
+  mesTemirTozalashUpdateQuantities: (id, lines) =>
+    request(`/mes/terminal/temir-tozalash/jobs/${id}/quantities`, {
       method: "PUT",
       body: JSON.stringify({ lines }),
     }),
@@ -1207,6 +1384,9 @@ export const api = {
     });
     return request(`/mes/monitor/jobs?${q.toString()}`);
   },
+  mesMonitorProjects: () => request("/mes/monitor/projects"),
+  mesMonitorProjectDetail: (id) =>
+    request(`/mes/monitor/projects/${id}`),
 
   mesKraskaDashboard: () => request("/mes/terminal/kraska/dashboard"),
   mesKraskaQueue: () => request("/mes/terminal/kraska/queue"),
@@ -1217,8 +1397,13 @@ export const api = {
     request(`/mes/terminal/kraska/jobs/${id}/start`, { method: "POST" }),
   mesKraskaSendToDrying: (id) =>
     request(`/mes/terminal/kraska/jobs/${id}/drying`, { method: "POST" }),
-  mesKraskaCompleteJob: (id) =>
-    request(`/mes/terminal/kraska/jobs/${id}/complete`, { method: "POST" }),
+  mesKraskaBrigade: () =>
+    request("/mes/terminal/kraska/brigade"),
+  mesKraskaCompleteJob: (id, workerUserIds = []) =>
+    request(`/mes/terminal/kraska/jobs/${id}/complete`, {
+      method: "POST",
+      body: JSON.stringify({ worker_user_ids: workerUserIds }),
+    }),
   mesKraskaUpdatePaintMetadata: (id, body) =>
     request(`/mes/terminal/kraska/jobs/${id}/paint-metadata`, {
       method: "PUT",
@@ -1263,14 +1448,15 @@ export const api = {
     request(`/mes/qc/rejection-reasons/${id}`, { method: "PUT", body: JSON.stringify(body) }),
 
   mesPackagingDashboard: () => request("/mes/terminal/packaging/dashboard"),
+  mesPackagingBrigade: () => request("/mes/terminal/packaging/brigade"),
   mesPackagingQueue: () => request("/mes/terminal/packaging/queue"),
   mesPackagingJob: (id) => request(`/mes/terminal/packaging/jobs/${id}`),
   mesPackagingAcceptJob: (id) =>
     request(`/mes/terminal/packaging/jobs/${id}/accept`, { method: "POST" }),
   mesPackagingStartJob: (id) =>
     request(`/mes/terminal/packaging/jobs/${id}/start`, { method: "POST" }),
-  mesPackagingCompleteJob: (id) =>
-    request(`/mes/terminal/packaging/jobs/${id}/complete`, { method: "POST" }),
+  mesPackagingCompleteJob: (id, workerUserIds = []) =>
+    request(`/mes/terminal/packaging/jobs/${id}/complete`, { method: "POST", body: JSON.stringify({ worker_user_ids: workerUserIds }) }),
   mesPackagingUpdateData: (id, body) =>
     request(`/mes/terminal/packaging/jobs/${id}/packaging-data`, {
       method: "PUT",
@@ -1499,9 +1685,14 @@ export const api = {
   },
 
   productionProjects: (params = {}) => request(`/production-projects?${new URLSearchParams(Object.entries(params).filter(([, value]) => value !== "" && value != null))}`),
+  productionProjectRouteMonitor: (projectId) => request(`/production-projects/${projectId}/route-monitor`),
   productionProject: (id) => request(`/production-projects/${id}`),
+  productionProjectDelete: (id) => request(`/production-projects/${id}`, { method: "DELETE" }),
+  productionProjectArchive: (id) => request(`/production-projects/${id}/archive`, { method: "POST" }),
+  productionProjectRestore: (id) => request(`/production-projects/${id}/restore`, { method: "POST" }),
   productionProjectCreate: (body) => request("/production-projects", { method: "POST", body: JSON.stringify(body) }),
   productionProjectUpdate: (id, body) => request(`/production-projects/${id}`, { method: "PUT", body: JSON.stringify(body) }),
+  productionProjectRename: (id, body) => request(`/production-projects/${id}/name`, { method: "PATCH", body: JSON.stringify(body) }),
   productionProjectAddLine: (id, body) => request(`/production-projects/${id}/lines`, { method: "POST", body: JSON.stringify(body) }),
   productionProjectUpdateLine: (id, lineId, body) => request(`/production-projects/${id}/lines/${lineId}`, { method: "PUT", body: JSON.stringify(body) }),
   productionProjectRemoveLine: (id, lineId) => request(`/production-projects/${id}/lines/${lineId}`, { method: "DELETE" }),
@@ -1556,6 +1747,7 @@ export const api = {
   finishedDriverCreate: (body) => request("/mes/finished-logistics/drivers", { method: "POST", body: JSON.stringify(body) }),
   finishedDriverUpdate: (id, body) => request(`/mes/finished-logistics/drivers/${id}`, { method: "PUT", body: JSON.stringify(body) }),
   finishedDriverStatus: (id, body) => request(`/mes/finished-logistics/drivers/${id}/status`, { method: "POST", body: JSON.stringify(body) }),
+  gpsTrackingSettings: () => request("/mes/finished-logistics/gps-settings"),
   finishedGpsDevices: (includeInactive = false) => request(`/mes/finished-logistics/gps-devices?include_inactive=${includeInactive}`),
   finishedGpsDeviceCreate: (body) => request("/mes/finished-logistics/gps-devices", { method: "POST", body: JSON.stringify(body) }),
   finishedGpsDeviceUpdate: (id, body) => request(`/mes/finished-logistics/gps-devices/${id}`, { method: "PUT", body: JSON.stringify(body) }),
@@ -1615,3 +1807,15 @@ export async function apiDownload(path, filename) {
 }
 
 
+
+export async function apiFetchBlob(path) {
+  const res = await authenticatedFetch(path);
+  if (!res.ok) throw new Error(`Preview failed (${res.status})`);
+  return res.blob();
+}
+
+export async function apiFetchJson(path) {
+  const res = await authenticatedFetch(path);
+  if (!res.ok) throw new Error(`Preview failed (${res.status})`);
+  return res.json();
+}

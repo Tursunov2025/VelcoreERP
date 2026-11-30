@@ -87,6 +87,9 @@ export default function TerminalProjectSelector({ stageId, onSelected }) {
         {projects.map((project) => (
           <option key={project.id} value={project.id}>
             {project.code} · {project.name}
+            {Number(project.active_detail_count) > 0
+              ? ` · ${project.active_detail_count} detal · ${project.ready_quantity} · ${project.waiting_operation_count} operatsiya`
+              : ""}
           </option>
         ))}
       </select>

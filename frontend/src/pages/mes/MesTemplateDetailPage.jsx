@@ -11,8 +11,6 @@ import PageHeader from "../../components/ui/PageHeader";
 import Toast from "../../components/ui/Toast";
 import { useAuth } from "../../context/AuthContext";
 import { useLocale } from "../../context/LocaleContext";
-import { useMobileReadOnly } from "../../hooks/useMobileReadOnly";
-
 function resolveImageUrl(url) {
   if (!url) return null;
   if (url.startsWith("http")) return url;
@@ -46,10 +44,9 @@ export default function MesTemplateDetailPage() {
   const canDelete = isAdmin || hasPermission("mes_delete");
   const canDesignRoutes = isAdmin || hasPermission("mes_edit") || hasPermission("mes_routes_design");
   const canUploadDrawings = isAdmin || hasPermission("mes_edit") || hasPermission("mes_drawings_upload");
-  const mobileReadOnly = useMobileReadOnly();
-  const bomReadOnly = mobileReadOnly || !canEdit;
-  const routeReadOnly = mobileReadOnly || !canDesignRoutes;
-  const drawingsReadOnly = mobileReadOnly || !canUploadDrawings;
+  const bomReadOnly = !canEdit;
+  const routeReadOnly = !canDesignRoutes;
+  const drawingsReadOnly = !canUploadDrawings;
 
   const [template, setTemplate] = useState(null);
   const [loading, setLoading] = useState(true);

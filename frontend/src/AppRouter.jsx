@@ -40,18 +40,25 @@ import MesJobFormPage from "./pages/mes/MesJobFormPage";
 import MesJobDetailPage from "./pages/mes/MesJobDetailPage";
 import LazerTerminalQueuePage from "./pages/mes/LazerTerminalQueuePage";
 import LazerTerminalJobPage from "./pages/mes/LazerTerminalJobPage";
+import ProbivkaTerminalQueuePage from "./pages/mes/ProbivkaTerminalQueuePage";
+import ProbivkaTerminalJobPage from "./pages/mes/ProbivkaTerminalJobPage";
 import SimKesishTerminalQueuePage from "./pages/mes/SimKesishTerminalQueuePage";
 import SimKesishTerminalJobPage from "./pages/mes/SimKesishTerminalJobPage";
 import KantofkaTerminalQueuePage from "./pages/mes/KantofkaTerminalQueuePage";
 import KantofkaTerminalJobPage from "./pages/mes/KantofkaTerminalJobPage";
 import SvarshikTerminalQueuePage from "./pages/mes/SvarshikTerminalQueuePage";
 import YigishTerminalQueuePage from "./pages/mes/YigishTerminalQueuePage";
+import LaminatTerminalQueuePage from "./pages/mes/LaminatTerminalQueuePage";
+import LaminatTerminalJobPage from "./pages/mes/LaminatTerminalJobPage";
 import YigishTerminalJobPage from "./pages/mes/YigishTerminalJobPage";
 import SvarshikTerminalJobPage from "./pages/mes/SvarshikTerminalJobPage";
 import SvarshikStockPage from "./pages/mes/SvarshikStockPage";
 import MesProductionMonitorPage from "./pages/mes/MesProductionMonitorPage";
+import RouteMonitorPage from "./pages/mes/RouteMonitorPage";
 import KraskaTerminalQueuePage from "./pages/mes/KraskaTerminalQueuePage";
+import TemirTozalashTerminalQueuePage from "./pages/mes/TemirTozalashTerminalQueuePage";
 import KraskaTerminalJobPage from "./pages/mes/KraskaTerminalJobPage";
+import TemirTozalashTerminalJobPage from "./pages/mes/TemirTozalashTerminalJobPage";
 import QcTerminalQueuePage from "./pages/mes/QcTerminalQueuePage";
 import QcTerminalJobPage from "./pages/mes/QcTerminalJobPage";
 import MesQcRejectionReasonsPage from "./pages/mes/MesQcRejectionReasonsPage";
@@ -80,6 +87,8 @@ import PublicPackageTrackPage from "./pages/traceability/PublicPackageTrackPage"
 import PackageScannerPage from "./pages/traceability/PackageScannerPage";
 import ProductTraceabilityPage from "./pages/traceability/ProductTraceabilityPage";
 import PublicProductPassportPage from "./pages/traceability/PublicProductPassportPage";
+import PublicDetailTrackPage from "./pages/traceability/PublicDetailTrackPage";
+import PublicProjectPassportPage from "./pages/traceability/PublicProjectPassportPage";
 import ProductionProjectsPage from "./pages/productionProjects/ProductionProjectsPage";
 import ProductionProjectEditorPage from "./pages/productionProjects/ProductionProjectEditorPage";
 import ProductionProjectDetailPage from "./pages/productionProjects/ProductionProjectDetailPage";
@@ -165,11 +174,15 @@ function AppRoutes() {
           <Route path="/login" element={<LoginRoute />} />
           <Route path="/driver" element={<DriverMobilePage />} />
           <Route path="/display/:displayCode" element={<Suspense fallback={<LoadingSpinner />}><DisplayRuntimePage /></Suspense>} />
+          <Route path="/track/detail/:token" element={<PublicDetailTrackPage />} />
           {traceabilityEnabled ? (
             <Route path="/track/package/:labelCode" element={<PublicPackageTrackPage />} />
           ) : null}
           {traceabilityEnabled ? (
-            <Route path="/track/product/:token" element={<PublicProductPassportPage />} />
+            <>
+              <Route path="/track/product/:token" element={<PublicProductPassportPage />} />
+              <Route path="/track/project/:token" element={<PublicProjectPassportPage />} />
+            </>
           ) : null}
           <Route element={<ProtectedRoute />}>
             {traceabilityEnabled ? (
@@ -212,6 +225,7 @@ function AppRoutes() {
             <Route path="driver-tracking" element={<DriverTrackingPage />} />
             <Route path="materials/forecast" element={<WarehouseForecastPage />} />
             <Route path="mes" element={<MesHubPage />} />
+            <Route path="mes/llp" element={<LlpPage />} />
             <Route path="mes/brigades" element={<MesBrigadesPage />} />
             <Route path="mes/categories" element={<MesCategoriesPage />} />
             <Route path="mes/parts" element={<MesPartsPage />} />
@@ -224,20 +238,28 @@ function AppRoutes() {
             <Route path="mes/jobs/:id/edit" element={<MesJobFormPage />} />
             <Route path="mes/jobs/:id" element={<MesJobDetailPage />} />
             <Route path="mes/monitor" element={<MesProductionMonitorPage />} />
+            <Route path="mes/route-monitor" element={<RouteMonitorPage />} />
             <Route path="mes/terminal/lazer" element={<LazerTerminalQueuePage />} />
             <Route path="mes/terminal/lazer/jobs/:id" element={<LazerTerminalJobPage />} />
-            <Route path="mes/terminal/lazer/stock" element={<SvarshikStockPage mode="lazer" />} />
+            <Route path="mes/terminal/probivka" element={<ProbivkaTerminalQueuePage />} />
+            <Route path="mes/terminal/probivka/jobs/:id" element={<ProbivkaTerminalJobPage />} />
             <Route path="mes/terminal/sim-kesish" element={<SimKesishTerminalQueuePage />} />
             <Route path="mes/terminal/sim-kesish/jobs/:id" element={<SimKesishTerminalJobPage />} />
             <Route path="mes/terminal/kantofka" element={<KantofkaTerminalQueuePage />} />
             <Route path="mes/terminal/kantofka/jobs/:id" element={<KantofkaTerminalJobPage />} />
+            <Route path="mes/terminal/lazer/stock" element={<SvarshikStockPage mode="lazer" />} />
+            <Route path="mes/terminal/probivka/stock" element={<SvarshikStockPage mode="probivka" />} />
             <Route path="mes/terminal/svarshik" element={<SvarshikTerminalQueuePage />} />
             <Route path="mes/terminal/yigish" element={<YigishTerminalQueuePage />} />
+            <Route path="mes/terminal/laminat" element={<LaminatTerminalQueuePage />} />
+            <Route path="mes/terminal/laminat/jobs/:id" element={<LaminatTerminalJobPage />} />
             <Route path="mes/terminal/yigish/jobs/:id" element={<YigishTerminalJobPage />} />
             <Route path="mes/terminal/svarshik/jobs/:id" element={<SvarshikTerminalJobPage />} />
             <Route path="mes/terminal/svarshik/stock" element={<SvarshikStockPage />} />
             <Route path="mes/terminal/kraska" element={<KraskaTerminalQueuePage />} />
             <Route path="mes/terminal/kraska/jobs/:id" element={<KraskaTerminalJobPage />} />
+            <Route path="mes/terminal/temir-tozalash" element={<TemirTozalashTerminalQueuePage />} />
+            <Route path="mes/terminal/temir-tozalash/jobs/:id" element={<TemirTozalashTerminalJobPage />} />
             <Route path="mes/terminal/qc" element={<QcTerminalQueuePage />} />
             <Route path="mes/terminal/qc/jobs/:id" element={<QcTerminalJobPage />} />
             <Route path="mes/qc/rejection-reasons" element={<MesQcRejectionReasonsPage />} />
