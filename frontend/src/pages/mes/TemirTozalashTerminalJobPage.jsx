@@ -243,7 +243,7 @@ export default function TemirTozalashTerminalJobPage() {
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div>
                     <p className="font-mono font-bold">{line.part_number}</p>
-                    <p className="text-sm">{line.part_name}</p>
+                    <p className="text-base">{line.part_name}</p>
                   </div>
                   <span className="text-sm font-bold">{Math.round(line.progress_pct || 0)}%</span>
                 </div>
@@ -300,7 +300,7 @@ export default function TemirTozalashTerminalJobPage() {
                 type="button"
                 disabled={busy}
                 onClick={() => runAction("accept")}
-                className="min-h-[52px] flex-1 rounded-2xl text-base font-bold text-white disabled:opacity-60"
+                className="min-h-[52px] flex-1 rounded-2xl text-[24px] leading-8 font-bold text-white disabled:opacity-60"
                 style={{ backgroundColor: "var(--brand-button)" }}
               >
                 {t("mes.temirTozalashAccept")}
