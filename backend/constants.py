@@ -113,6 +113,11 @@ TRACEABILITY_PERMISSIONS = [
     "traceability_view_public_token",
 ]
 
+ATTENDANCE_PERMISSIONS = [
+    "attendance_view",
+    "attendance_manage",
+]
+
 PRODUCTION_PROJECT_STATUSES = [
     "draft", "planned", "released", "in_production", "partially_ready",
     "ready_to_ship", "shipped", "partially_delivered", "delivered", "completed", "cancelled",
@@ -194,6 +199,7 @@ ALL_PERMISSION_KEYS = (
     + PRODUCTION_PROJECT_PERMISSIONS
     + LOGISTICS_PERMISSIONS
     + TRACEABILITY_PERMISSIONS
+    + ATTENDANCE_PERMISSIONS
 )
 
 DEFAULT_OPERATOR_PERMISSIONS = {
@@ -241,6 +247,8 @@ DEFAULT_OPERATOR_PERMISSIONS = {
     "platform_admin_backup": False,
     "platform_admin_security": False,
     **{key: False for key in PRODUCTION_PROJECT_PERMISSIONS},
+    "attendance_view": False,
+    "attendance_manage": False,
 }
 
 NOTIFICATION_EVENTS = [

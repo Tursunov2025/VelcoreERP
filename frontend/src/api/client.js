@@ -1802,6 +1802,16 @@ export const api = {
   finishedTripDocuments: (id) => request(`/mes/finished-logistics/trips/${id}/documents`),
   finishedTripDocumentCreate: (id, body) => request(`/mes/finished-logistics/trips/${id}/documents`, { method: "POST", body: JSON.stringify(body) }),
   finishedTrackingFleet: (params = {}) => { const qs = new URLSearchParams(Object.entries(params).filter(([, value]) => value !== "" && value != null)).toString(); return request(`/mes/finished-logistics/tracking/fleet${qs ? `?${qs}` : ""}`); },
+  attendanceStatus: () => request("/attendance/status"),
+  attendanceEmployees: () => request("/attendance/employees"),
+  attendanceErpUsers: () => request("/attendance/erp-users"),
+  attendanceLink: (body) => request("/attendance/links", { method: "POST", body: JSON.stringify(body) }),
+  attendanceToday: () => request("/attendance/today"),
+  attendanceEvents: () => request("/attendance/events"),
+  attendanceExceptions: () => request("/attendance/exceptions"),
+  attendanceTimesheet: (month) => request(`/attendance/timesheet?month=${encodeURIComponent(month)}`),
+  attendanceAgent: () => request("/attendance/agent"),
+  attendanceReviews: () => request("/attendance/reviews"),
 };
 
 export async function apiDownload(path, filename) {

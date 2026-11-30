@@ -55,6 +55,7 @@ from models import (
 from routers import (
     admin_router,
     analytics_router,
+    attendance_router,
     auth_router,
     branding_router,
     chat_router,
@@ -419,6 +420,7 @@ async def enforce_module_state(request, call_next):
 upload_path = str(UPLOAD_PATH)
 UPLOAD_PATH.mkdir(parents=True, exist_ok=True)
 
+app.include_router(attendance_router.router)
 app.include_router(auth_router.router)
 app.include_router(users_router.router)
 app.include_router(orders_router.router)

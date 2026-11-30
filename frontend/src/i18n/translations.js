@@ -66,6 +66,7 @@ const uz_latn = {
     mesTemplates: "Mahsulot shablonlari",
     mesParts: "Detallar",
     materialsBom: "Material BOM",
+    attendance: "Davomat",
   },
   controlCenter: {
     superAdminTitle: "Super Admin Control Center",
@@ -951,6 +952,25 @@ const uz_latn = {
   },
 };
 
+uz_latn.attendance = {
+  title: "Davomat",
+  subtitle: "Kirish 192.168.1.201 va chiqish 192.168.1.202. Sinxronlash o‘chiq, qurilmaga so‘rov yuborilmaydi.",
+  devices: "Qurilma holati",
+  employees: "Xodimlar",
+  today: "Bugungi kelish-ketish",
+  events: "Hodisalar",
+  exceptions: "Kechikkanlar va kelmaganlar",
+  timesheet: "Oylik tabel",
+  agent: "Agent sinxronlash",
+  reviews: "Xatolar va tasdiqlash",
+  link: "Bog‘lash",
+  photoOff: "Surat saqlash o‘chiq",
+  empty: "Hozircha yozuv yo‘q",
+  needsReview: "Tekshiruv kerak",
+  entry: "Kirish",
+  exit: "Chiqish",
+};
+
 const uz_cyrl = {
   nav: {
     dashboard: "Dashboard",
@@ -988,6 +1008,7 @@ const uz_cyrl = {
     mesTemplates: "Маҳсулот шаблонлари",
     mesParts: "Деталлар",
     materialsBom: "Материал BOM",
+    attendance: "Давомат",
   },
   login: {
     tagline: "Professional CRM / ERP tizimi",
@@ -1106,6 +1127,7 @@ const ru = {
     mesTemplates: "Шаблоны продукции",
     mesParts: "Детали",
     materialsBom: "BOM материалов",
+    attendance: "Посещаемость",
   },
   login: {
     tagline: "Профессиональная CRM / ERP система",
@@ -1176,6 +1198,24 @@ const ru = {
     search: "Поиск",
     yes: "Да",
     no: "Нет",
+  },
+  attendance: {
+    title: "Посещаемость",
+    subtitle: "Вход 192.168.1.201 и выход 192.168.1.202. Синхронизация выключена, запросы на устройство не отправляются.",
+    devices: "Состояние устройств",
+    employees: "Сотрудники",
+    today: "Сегодня",
+    events: "События",
+    exceptions: "Опоздавшие и отсутствующие",
+    timesheet: "Табель",
+    agent: "Синхронизация агента",
+    reviews: "Ошибки и подтверждения",
+    link: "Связать",
+    photoOff: "Хранение фото выключено",
+    empty: "Записей пока нет",
+    needsReview: "Нужна проверка",
+    entry: "Вход",
+    exit: "Выход",
   },
   notifications: {
     saved: "Настройки сохранены",

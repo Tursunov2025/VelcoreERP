@@ -169,6 +169,13 @@ export const NAV_SECTIONS = [
     permission: null,
   },
   {
+    id: "attendance",
+    iconKey: "attendance",
+    emoji: "🕒",
+    path: "/attendance",
+    permission: "attendance_view",
+  },
+  {
     id: "platformAdministration",
     iconKey: "platformAdministration",
     emoji: "⚙️",
