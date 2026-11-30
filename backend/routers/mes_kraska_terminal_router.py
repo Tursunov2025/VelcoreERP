@@ -22,7 +22,9 @@ from services.mes_kraska_terminal import (
     update_paint_quantities,
 )
 from services.permissions import require_project_job_permission, user_has_permission
+from services.mes_terminal_common import filter_terminal_queue_by_project, selected_terminal_project_id
 from services.production_brigades import user_has_brigade_terminal_access
+from services.terminal_detail_routes import bind_detail_actions, queue_details
 
 router = APIRouter(prefix="/mes/terminal/kraska", tags=["mes-terminal-kraska"])
 
@@ -100,9 +102,14 @@ def kraska_queue(
     _require_kraska_terminal(db, user)
     stages = _paint_stages_or_503(db)
     ids = {s.id for s in stages}
+    primary = stages[0]
+    selected_project_id = selected_terminal_project_id(db, user, primary.id)
     return {
+        "stage": {"id": primary.id, "name": primary.name, "department": primary.department},
         "stages": [{"id": s.id, "name": s.name, "department": s.department} for s in stages],
-        "jobs": list_paint_queue(db, ids),
+        "jobs": filter_terminal_queue_by_project(list_paint_queue(db, ids), selected_project_id),
+        "details": queue_details(db, selected_project_id, ("KRASKA",)),
+        "selected_project_id": selected_project_id,
     }
 
 
@@ -250,3 +257,6 @@ def kraska_update_quantities(
     result = serialize_terminal_job(load_job(db, job_id), ids, include_bom=True)
     result["auto_completed"] = auto_completed
     return result
+
+
+bind_detail_actions(router, require_access=_require_kraska_terminal, operation_codes=("KRASKA",))

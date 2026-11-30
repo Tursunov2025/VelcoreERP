@@ -23,6 +23,7 @@ from services.permissions import (
     user_has_permission,
 )
 from services.mes_terminal_common import filter_terminal_queue_by_project, selected_terminal_project_id
+from services.terminal_detail_routes import bind_detail_actions, queue_details
 from services.production_brigades import (
     attach_participants_to_operation,
     resolve_brigade_for_brigadier,
@@ -137,6 +138,7 @@ def sim_kesish_queue(
     return {
         "stage": {"id": stage.id, "name": stage.name, "department": stage.department},
         "jobs": jobs,
+        "details": queue_details(db, selected_project_id, ("SIM_KESISH",)),
         "selected_project_id": selected_project_id,
     }
 
@@ -372,3 +374,6 @@ def sim_kesish_update_quantities(
         for line in (load_job(db, job_id).bom_lines or []) if float(line.completed_quantity or 0) - float(line.allocated_quantity or 0) - float(line.surplus_stocked_quantity or 0) > 0
     ]
     return payload
+
+bind_detail_actions(router, require_access=_require_sim_kesish_terminal, operation_codes=("SIM_KESISH",))
+

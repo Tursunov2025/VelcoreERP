@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api } from "../../api/client";
+import TerminalProjectSelector from "../../components/mes/TerminalProjectSelector";
+import DetailRouteQueuePanel from "../../components/mes/DetailRouteQueuePanel";
 
 const STEP_LABELS = {
   pending: "Kutilmoqda",
@@ -201,6 +203,8 @@ export default function YigishTerminalQueuePage() {
   const navigate = useNavigate();
 
   const [jobs, setJobs] = useState([]);
+  const [details, setDetails] = useState([]);
+  const [stage, setStage] = useState(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
@@ -226,6 +230,8 @@ export default function YigishTerminalQueuePage() {
             : [];
 
       setJobs(list);
+      setDetails(Array.isArray(data?.details) ? data.details : []);
+      setStage(data?.stage || null);
     } catch (err) {
       console.error("Yig‘ish queue error:", err);
       setError(err?.message || "Yig‘ish navbatini yuklashda xatolik");
@@ -317,6 +323,14 @@ export default function YigishTerminalQueuePage() {
         color: "var(--brand-text, #101828)",
       }}
     >
+      {stage?.id ? (
+        <TerminalProjectSelector
+          stageId={stage.id}
+          onSelected={() => loadQueue()}
+        />
+      ) : null}
+      <DetailRouteQueuePanel terminal="yigish" details={details} onChanged={() => loadQueue()} />
+
       {/* HEADER */}
       <div
         style={{

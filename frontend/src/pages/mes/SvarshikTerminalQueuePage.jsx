@@ -4,6 +4,8 @@ import { api } from "../../api/client";
 import ErrorAlert from "../../components/ui/ErrorAlert";
 import LoadingSpinner from "../../components/ui/LoadingSpinner";
 import PageHeader from "../../components/ui/PageHeader";
+import TerminalProjectSelector from "../../components/mes/TerminalProjectSelector";
+import DetailRouteQueuePanel from "../../components/mes/DetailRouteQueuePanel";
 import { useAuth } from "../../context/AuthContext";
 import { useLocale } from "../../context/LocaleContext";
 
@@ -62,6 +64,8 @@ export default function SvarshikTerminalQueuePage() {
       ]);
       setData({
         jobs: queue.jobs || [],
+        stage: queue.stage || null,
+        details: queue.details || [],
         stages: queue.stages || [],
         active_jobs: dashboard.active_jobs ?? 0,
         waiting_jobs: dashboard.waiting_jobs ?? 0,
@@ -106,6 +110,11 @@ export default function SvarshikTerminalQueuePage() {
         <StatCard label={t("mes.svarshikWaitingJobs")} value={data.waiting_jobs} />
         <StatCard label={t("mes.svarshikCompletedToday")} value={data.completed_today} accent="#16a34a" />
       </div>
+
+      {data.stage?.id ? (
+        <TerminalProjectSelector stageId={data.stage.id} onSelected={load} />
+      ) : null}
+      <DetailRouteQueuePanel terminal="svarshik" details={data.details || []} onChanged={load} />
 
       {loading && data.jobs.length === 0 ? <LoadingSpinner /> : null}
       <ErrorAlert message={error} onRetry={load} />

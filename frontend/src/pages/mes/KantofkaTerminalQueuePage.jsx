@@ -5,6 +5,7 @@ import ErrorAlert from "../../components/ui/ErrorAlert";
 import LoadingSpinner from "../../components/ui/LoadingSpinner";
 import PageHeader from "../../components/ui/PageHeader";
 import TerminalProjectSelector from "../../components/mes/TerminalProjectSelector";
+import DetailRouteQueuePanel from "../../components/mes/DetailRouteQueuePanel";
 import { useAuth } from "../../context/AuthContext";
 import { useLocale } from "../../context/LocaleContext";
 
@@ -89,6 +90,7 @@ export default function KantofkaTerminalQueuePage() {
           onSelected={load}
         />
       ) : null}
+      <DetailRouteQueuePanel terminal="kantofka" details={queue.details || []} onChanged={load} />
 
       {loading && queue.jobs.length === 0 ? <LoadingSpinner /> : null}
       <ErrorAlert message={error} onRetry={load} />
