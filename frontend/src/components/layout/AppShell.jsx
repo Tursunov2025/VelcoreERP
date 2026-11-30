@@ -38,7 +38,7 @@ export default function AppShell({ children }) {
     className="flex-1 p-4 md:p-8"
     style={{
         color: "var(--brand-text)",
-        backgroundColor: "var(--brand-background)"
+        backgroundColor: "rgb(255, 255, 255)"
     }}
 >
     <ModuleStateGate>{children}</ModuleStateGate>

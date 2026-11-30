@@ -131,7 +131,7 @@ export default function DashboardPage() {
   return (
     <div
         style={{
-            backgroundColor: "var(--brand-background)",
+            backgroundColor: "rgb(255, 255, 255)",
             minHeight: "100vh"
         }}
     >
