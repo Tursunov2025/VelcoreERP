@@ -53,7 +53,7 @@ _STAGE_CANDIDATES = {
     "QIRRA": ("qirra",),
     "LAMINAT": ("laminat",),
     "LAZER": ("lazer",),
-    "GIPKA": ("bukish", "gipka"),
+    "GIPKA": ("bukish", "gipka", "gidka"),
     "YIGISH": ("yig'ish", "yigish"),
     "PROBIVKA": ("probivka",),
     "TEMIR": ("temirtozalash", "temir"),

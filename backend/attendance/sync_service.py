@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
+
+TASHKENT = ZoneInfo("Asia/Tashkent")
+SYNC_EVENT_LIMIT = 100
 
 from attendance.classify import classify_direction, verification_kind
 from attendance.dedup import event_fingerprint, photo_fingerprint
@@ -29,7 +34,25 @@ PROFILE_FIELDS = (
 )
 
 
-def _pages(reader: HikvisionReader, path: str, cond_key: str, cond: dict) -> list[dict]:
+def recent_sync_window(now: datetime | None = None) -> tuple[str, str]:
+    """Last 24 hours in Asia/Tashkent. Both bounds are always present."""
+    end = now or datetime.now(TASHKENT)
+    if end.tzinfo is None:
+        raise ValueError("sync time window requires a timezone")
+    end = end.astimezone(TASHKENT)
+    start = end - timedelta(hours=24)
+    return start.isoformat(timespec="seconds"), end.isoformat(timespec="seconds")
+
+
+def require_sync_window(start: str, end: str) -> tuple[str, str]:
+    start_text = str(start or "").strip()
+    end_text = str(end or "").strip()
+    if not start_text or not end_text:
+        raise ValueError("sync time window is required")
+    return start_text, end_text
+
+
+def _pages(reader: HikvisionReader, path: str, cond_key: str, cond: dict, max_rows: int | None = None) -> list[dict]:
     rows: list[dict] = []
     position = 0
     while True:
@@ -37,6 +60,8 @@ def _pages(reader: HikvisionReader, path: str, cond_key: str, cond: dict) -> lis
         payload = reader.request_json("POST", path, body)
         found = _first_list(payload)
         rows.extend(found)
+        if max_rows is not None and len(rows) >= max_rows:
+            return rows[:max_rows]
         if len(found) < PAGE_SIZE or payload.get("responseStatusStrg") == "OK":
             break
         position += PAGE_SIZE
@@ -77,22 +102,6 @@ def collect_profiles(reader: HikvisionReader) -> list[dict]:
         employee = str(user.get("employeeNo") or "")
         profile = {field: user.get(field) for field in PROFILE_FIELDS if field in user}
         profile["cards"] = cards_by_employee.get(employee, [])
-        face = reader.request_json(
-            "POST",
-            "/ISAPI/Intelligent/FDLib/FDSearch",
-            {
-                "searchResultPosition": 0,
-                "maxResults": 1,
-                "faceLibType": "blackFD",
-                "FDID": "1",
-                "FPID": employee,
-            },
-        )
-        match = _first_list(face)
-        picture = ""
-        if match:
-            picture = str(match[0].get("faceURL") or match[0].get("picURL") or "")
-        profile["profile_picture_url"] = picture
         profiles.append(strip_sensitive(profile))
     return profiles
 
@@ -128,12 +137,20 @@ def ingest_events(
     start: str,
     end: str,
     device: DeviceConfig | None = None,
+    *,
+    pic_enable: bool = True,
+    max_events: int | None = None,
+    require_window: bool = False,
 ) -> dict:
+    pic_enable = False
+    if require_window:
+        start, end = require_sync_window(start, end)
     events = _pages(
         reader,
         "/ISAPI/AccessControl/AcsEvent",
         "AcsEventCond",
-        {"major": 5, "minor": 0, "startTime": start, "endTime": end, "picEnable": True},
+        {"major": 5, "minor": 0, "startTime": start, "endTime": end, "picEnable": bool(pic_enable)},
+        max_rows=max_events,
     )
     device = device or _device_for(settings, reader)
     new_events = 0
@@ -155,28 +172,6 @@ def ingest_events(
         )
         if saved:
             new_events += 1
-        picture_url = str(event.get("pictureURL") or "")
-        if not picture_url:
-            continue
-        try:
-            content, content_type = reader.request_bytes(picture_url)
-        except Exception as exc:
-            queue.log_error("event_photo", f"{type(exc).__name__}: picture download failed", 1)
-            continue
-        digest = photo_fingerprint(content)
-        production = store_production_photo(settings, content, content_type)
-        created = queue.remember_photo(
-            digest,
-            fingerprint,
-            picture_url,
-            content,
-            content_type,
-            production["reason"],
-        )
-        if created:
-            new_photos += 1
-        else:
-            linked_duplicates += 1
     return {
         "fetched": len(events),
         "new_events": new_events,
@@ -186,6 +181,18 @@ def ingest_events(
         "photo_persist_enabled": settings.photo_persist_enabled,
         "source_device_id": device.device_id,
     }
+
+
+def public_sync_error(exc: Exception) -> str:
+    """Expose the ISAPI path and HTTP status. Drop anything that could carry a secret."""
+    name = type(exc).__name__
+    if name != "IsapiRejected":
+        return name
+    text = " ".join(str(exc).split())
+    lowered = text.lower()
+    if any(word in lowered for word in ("password", "token", "authorization", "username")):
+        return name
+    return text[:180] or name
 
 
 def sync_once(
@@ -218,8 +225,9 @@ def sync_once(
         return {"status": "ok", "device_contacted": True, "profiles": len(profiles), **result, **queue.counts()}
     except Exception as exc:
         queue.heartbeat("error")
-        queue.log_error("sync", type(exc).__name__, 1)
-        return {"status": "error", "device_contacted": True, "error": type(exc).__name__, **queue.counts()}
+        error_name = public_sync_error(exc)
+        queue.log_error("sync", error_name, 1)
+        return {"status": "error", "device_contacted": True, "error": error_name, **queue.counts()}
 
 
 def sync_all(
@@ -229,6 +237,9 @@ def sync_all(
     *,
     start: str = "",
     end: str = "",
+    events_only: bool = False,
+    pic_enable: bool = True,
+    max_events: int | None = None,
 ) -> dict:
     """Each terminal is isolated. A failure on one does not stop the other."""
     reports: list[dict] = []
@@ -246,10 +257,26 @@ def sync_all(
             )
         queue.heartbeat("sync_disabled")
         return {"status": "sync_disabled", "device_contacted": False, "devices": reports, **queue.counts()}
+    if events_only:
+        start, end = require_sync_window(start, end)
+        pic_enable = False
+        max_events = SYNC_EVENT_LIMIT if max_events is None else min(int(max_events), SYNC_EVENT_LIMIT)
 
     any_error = False
     any_ok = False
     for device in settings.resolved_devices():
+        if not settings.allowed_for_sync(device.device_id):
+            queue.heartbeat_device(device.device_id, device.host, device.role, "not_allowed", "")
+            reports.append(
+                {
+                    "device_id": device.device_id,
+                    "host": device.host,
+                    "role": device.role,
+                    "status": "not_allowed",
+                    "device_contacted": False,
+                }
+            )
+            continue
         if not getattr(device, "enabled", True):
             queue.heartbeat_device(device.device_id, device.host, device.role, "disabled", "")
             reports.append(
@@ -270,14 +297,27 @@ def sync_all(
                 if reader is None:
                     raise RuntimeError("reader_missing")
                 reader.device = device
-                profiles = collect_profiles(reader)
-                for profile in profiles:
-                    queue.remember_profile(device.device_id, profile)
-                result = ingest_events(reader, queue, settings, start, end, device=device)
+                if events_only:
+                    result = ingest_events(
+                        reader,
+                        queue,
+                        settings,
+                        start,
+                        end,
+                        device=device,
+                        pic_enable=False,
+                        max_events=max_events,
+                        require_window=True,
+                    )
+                else:
+                    profiles = collect_profiles(reader)
+                    for profile in profiles:
+                        queue.remember_profile(device.device_id, profile)
+                    result = ingest_events(reader, queue, settings, start, end, device=device, pic_enable=pic_enable)
                 error_name = ""
                 break
             except Exception as exc:
-                error_name = type(exc).__name__
+                error_name = public_sync_error(exc)
                 queue.log_error(f"sync:{device.device_id}", error_name, attempt)
         if result is not None and not error_name:
             queue.heartbeat_device(device.device_id, device.host, device.role, "ok", "")

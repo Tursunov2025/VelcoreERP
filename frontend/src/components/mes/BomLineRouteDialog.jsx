@@ -37,10 +37,16 @@ export default function BomLineRouteDialog({ templateId, target, onClose, onSave
   const save = async () => {
     setBusy(true);
     setError("");
+    const usable = steps.filter((step) => step.stage_id);
+    if (!usable.length) {
+      setError("Bitta marshrutga kamida bitta operatsiya qo‘shing: svarka, lazer, temir tozalash va boshqalar.");
+      setBusy(false);
+      return;
+    }
     try {
       const body = {
         name: name.trim(),
-        steps: steps.map((step) => ({
+        steps: usable.map((step) => ({
           stage_id: Number(step.stage_id),
           is_required: Boolean(step.is_required),
           estimated_minutes: step.estimated_minutes === "" || step.estimated_minutes == null
@@ -60,21 +66,25 @@ export default function BomLineRouteDialog({ templateId, target, onClose, onSave
     }
   };
 
-  const assign = async (libraryId) => {
+  const applyCatalog = (libraryId) => {
     if (!libraryId) return;
-    setBusy(true);
-    setError("");
-    try {
-      const saved = target.kind === "yigish"
-        ? await api.mesAssignYigishLineRoute(templateId, target.line.id, Number(libraryId))
-        : await api.mesAssignBomLineRoute(templateId, target.line.id, Number(libraryId));
-      onSaved(saved);
-      onClose();
-    } catch (e) {
-      setError(e.status === 403 ? "Bu amal uchun ruxsat yetarli emas" : e.message);
-    } finally {
-      setBusy(false);
+    const item = catalog.find((row) => String(row.id) === String(libraryId));
+    const nextSteps = (item?.steps || [])
+      .slice()
+      .sort((left, right) => (left.step_order || 0) - (right.step_order || 0))
+      .filter((step) => step.stage_id)
+      .map((step) => ({
+        stage_id: String(step.stage_id),
+        is_required: step.is_required !== false,
+        estimated_minutes: step.estimated_minutes ?? "",
+      }));
+    if (!nextSteps.length) {
+      setError("Tanlangan marshrutda operatsiya yo‘q");
+      return;
     }
+    setError("");
+    setSteps(nextSteps);
+    if (!name.trim()) setName(item.description || item.name || "");
   };
 
   const stageList = Array.isArray(stages) ? stages : [];
@@ -86,7 +96,7 @@ export default function BomLineRouteDialog({ templateId, target, onClose, onSave
           <div>
             <h3 className="text-lg font-black">Marshrutni sozlash</h3>
             <p className="text-sm text-[var(--brand-muted)]">
-              {target.line.part_number || target.line.part_name} uchun alohida marshrut
+              {target.line.part_number || target.line.part_name} uchun bitta marshrut. Operatsiyalar ketma-ket: svarka, lazer, temir tozalash va boshqalar.
             </p>
           </div>
           <button type="button" className="rounded-lg border px-3 py-1" onClick={onClose}>Yopish</button>
@@ -94,7 +104,7 @@ export default function BomLineRouteDialog({ templateId, target, onClose, onSave
         {error ? <p className="mb-3 text-sm font-semibold text-red-600">{error}</p> : null}
         <label className="mb-3 block text-sm font-semibold">
           Mavjud marshrutdan nusxa
-          <select className="mt-1 w-full rounded-xl border px-3 py-2" defaultValue="" onChange={(event) => assign(event.target.value)} disabled={busy}>
+          <select className="mt-1 w-full rounded-xl border px-3 py-2" defaultValue="" onChange={(event) => applyCatalog(event.target.value)} disabled={busy}>
             <option value="">Tanlang</option>
             {catalog.filter((item) => !String(item.name || "").includes("-line-")).map((item) => (
               <option key={item.id} value={item.id}>{item.description || item.name}</option>

@@ -13,6 +13,7 @@ import socket
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
@@ -24,11 +25,13 @@ sys.path.insert(0, str(HERE))
 
 from attendance.local_queue import LocalQueue  # noqa: E402
 from attendance.settings import AttendanceSettings  # noqa: E402
-from attendance.sync_service import sync_all  # noqa: E402
+from attendance.sync_service import recent_sync_window, sync_all  # noqa: E402
 from credentials import load_credentials, save_credentials  # noqa: E402
 
 SERVICE_NAME = "VelcoreAttendanceAgent"
 MUTEX_NAME = "Global\\VelcoreAttendanceAgent"
+ERROR_ACCESS_DENIED = 5
+ERROR_ALREADY_EXISTS = 183
 
 
 def setup_logging(folder: Path) -> logging.Logger:
@@ -98,6 +101,20 @@ def network_ready() -> bool:
     return any(item[4][0] not in {"127.0.0.1", "::1"} for item in infos)
 
 
+def erp_endpoint(url: str) -> str:
+    """Return only the URL path. Query, userinfo, and headers stay out of the log."""
+    return urllib.parse.urlsplit(url).path or "/"
+
+
+def log_erp_failure(log: logging.Logger, operation: str, url: str, exc: BaseException) -> None:
+    """Log an ERP call failure without the token, password, header, or response body."""
+    endpoint = erp_endpoint(url)
+    if isinstance(exc, urllib.error.HTTPError):
+        log.info("%s failed http_status=%s endpoint=%s", operation, exc.code, endpoint)
+        return
+    log.info("%s deferred reason=%s endpoint=%s", operation, type(exc).__name__, endpoint)
+
+
 def _post_json(url: str, token: str, body: dict) -> None:
     data = json.dumps(body).encode("utf-8")
     request = urllib.request.Request(
@@ -147,15 +164,22 @@ def publish_status(settings: AttendanceSettings, status: dict, log: logging.Logg
             }
         )
     for report in reports:
+        heartbeat_url = f"{base}/attendance/agent/heartbeat"
         try:
-            _post_json(f"{base}/attendance/agent/heartbeat", token, report)
+            _post_json(heartbeat_url, token, report)
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
-            log.info("api heartbeat deferred device=%s reason=%s", report["device_key"], type(exc).__name__)
+            log_erp_failure(log, "heartbeat", heartbeat_url, exc)
+            log.info("heartbeat deferred device=%s", report["device_key"])
 
 
 def export_pending(settings: AttendanceSettings, queue: LocalQueue, log: logging.Logger) -> None:
     """Send queued events once. The device is not contacted here."""
-    if not settings.sync_enabled:
+    export_enabled = os.getenv(
+        "ATTENDANCE_EXPORT_PENDING_ENABLED", "false"
+    ).strip().lower() in {"1", "true", "yes", "on"}
+
+    # Export-only mode never opens or contacts Hikvision devices.
+    if not settings.sync_enabled and not export_enabled:
         return
     base = (os.getenv("ATTENDANCE_API_URL") or "").rstrip("/")
     token = os.getenv("ATTENDANCE_AGENT_TOKEN") or ""
@@ -193,16 +217,50 @@ def export_pending(settings: AttendanceSettings, queue: LocalQueue, log: logging
             "role": sample.get("device_role") or "",
             "events": events,
         }
+        ingest_url = f"{base}/attendance/agent/ingest"
         try:
-            _post_json(f"{base}/attendance/agent/ingest", token, body)
+            _post_json(ingest_url, token, body)
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
-            log.info("api ingest deferred device=%s reason=%s", device_id, type(exc).__name__)
+            log_erp_failure(log, "ingest", ingest_url, exc)
+            log.info("ingest deferred device=%s", device_id)
             continue
         queue.mark_pushed([item["fingerprint"] for item in items])
         for event in events:
             serial = event.get("serialNo")
             if isinstance(serial, int):
                 queue.note_serial(device_id, serial)
+
+
+def _nonempty(value) -> str:
+    return str(value or "").strip()
+
+
+def _keep_secret(incoming, stored, previous: str) -> str:
+    """An empty ERP field must not wipe a secret that is already stored."""
+    incoming_text = _nonempty(incoming)
+    if incoming_text:
+        return str(incoming)
+    stored_text = _nonempty(stored)
+    if stored_text:
+        return str(stored)
+    return previous or ""
+
+
+def _read_stored_secret(path: Path) -> dict:
+    if not path.exists():
+        return {}
+    try:
+        payload = load_credentials(path)
+    except OSError:
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+def _secret_write_needed(row: dict, stored: dict, path: Path) -> bool:
+    """Skip the write when ERP sent blank credentials and a secret file already exists."""
+    if _nonempty(row.get("username")) or _nonempty(row.get("password")):
+        return True
+    return not path.exists() and not (_nonempty(stored.get("username")) or _nonempty(stored.get("password")))
 
 
 def refresh_from_erp(settings: AttendanceSettings, log: logging.Logger) -> AttendanceSettings:
@@ -219,15 +277,16 @@ def refresh_from_erp(settings: AttendanceSettings, log: logging.Logger) -> Atten
     if not base.lower().startswith("https://"):
         log.info("erp device config skipped reason=api_url_not_https")
         return settings
+    config_url = f"{base}/attendance/agent/device-config"
     request = urllib.request.Request(
-        f"{base}/attendance/agent/device-config",
+        config_url,
         headers={"X-Attendance-Agent-Token": token},
     )
     try:
         with urllib.request.urlopen(request, timeout=15) as response:
             payload = json.loads(response.read().decode("utf-8"))
     except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as exc:
-        log.info("erp device config deferred reason=%s", type(exc).__name__)
+        log_erp_failure(log, "device-config", config_url, exc)
         return settings
     current = {device.device_id: device for device in settings.resolved_devices()}
     secret_dir = HERE / "data" / "secrets"
@@ -246,28 +305,30 @@ def refresh_from_erp(settings: AttendanceSettings, log: logging.Logger) -> Atten
             log.info("erp device rejected device=%s", device_key)
             continue
         previous = current.get(device_key)
-        try:
-            save_credentials(
-                secret_dir / f"{device_key}.bin",
-                {
-                    "username": row.get("username") or "",
-                    "password": row.get("password") or "",
-                    "host": row.get("ip") or "",
-                    "port": int(row.get("port") or 80),
-                    "protocol": row.get("protocol") or "http",
-                    "role": row.get("role") or "",
-                    "sync_interval_seconds": int(row.get("sync_interval_seconds") or 60),
-                },
-                machine=True,
-            )
-        except OSError as exc:
-            log.info("erp device secret deferred device=%s reason=%s", device_key, type(exc).__name__)
+        secret_path = secret_dir / f"{device_key}.bin"
+        stored = _read_stored_secret(secret_path)
+        username = _keep_secret(row.get("username"), stored.get("username"), previous.username if previous else "")
+        password = _keep_secret(row.get("password"), stored.get("password"), previous.password if previous else "")
+        material = {
+            "username": username,
+            "password": password,
+            "host": row.get("ip") or "",
+            "port": int(row.get("port") or 80),
+            "protocol": row.get("protocol") or "http",
+            "role": row.get("role") or "",
+            "sync_interval_seconds": int(row.get("sync_interval_seconds") or 60),
+        }
+        if _secret_write_needed(row, stored, secret_path):
+            try:
+                save_credentials(secret_path, material, machine=True)
+            except OSError as exc:
+                log.info("erp device secret deferred device=%s reason=%s", device_key, type(exc).__name__)
         current[device_key] = DeviceConfig(
             device_id=device_key,
             host=str(row.get("ip") or ""),
             role=str(row.get("role") or (previous.role if previous else "")),
-            username=str(row.get("username") or ""),
-            password=str(row.get("password") or ""),
+            username=username,
+            password=password,
             name=str(row.get("name") or ""),
             port=int(row.get("port") or 80),
             protocol=str(row.get("protocol") or "http"),
@@ -284,11 +345,28 @@ def one_cycle(settings: AttendanceSettings, queue: LocalQueue, log: logging.Logg
     settings = refresh_from_erp(settings, log)
     ready = network_ready()
     result = sync_all(settings, {}, queue) if not settings.sync_enabled else None
-    if settings.sync_enabled and ready:
+    if settings.sync_enabled and ready and not settings.device_allowlist:
+        log.info("sync skipped reason=device_allowlist_missing")
+        result = {
+            "status": "allowlist_missing",
+            "device_contacted": False,
+            "devices": [
+                {
+                    "device_id": device.device_id,
+                    "host": device.host,
+                    "role": device.role,
+                    "status": "allowlist_missing",
+                    "device_contacted": False,
+                }
+                for device in settings.resolved_devices()
+            ],
+        }
+    elif settings.sync_enabled and ready:
         readers = {}
         clients = []
+        start, end = recent_sync_window()
         try:
-            for device in settings.resolved_devices():
+            for device in settings.sync_candidates():
                 try:
                     reader, http = build_reader(settings, device)
                 except RuntimeError as exc:
@@ -298,7 +376,16 @@ def one_cycle(settings: AttendanceSettings, queue: LocalQueue, log: logging.Logg
                     continue
                 readers[device.device_id] = reader
                 clients.append(http)
-            result = sync_all(settings, readers, queue)
+            result = sync_all(
+                settings,
+                readers,
+                queue,
+                start=start,
+                end=end,
+                events_only=True,
+                pic_enable=False,
+                max_events=100,
+            )
         finally:
             for http in clients:
                 http.close()
@@ -334,6 +421,10 @@ def one_cycle(settings: AttendanceSettings, queue: LocalQueue, log: logging.Logg
     }
     (queue.root / "status.json").write_text(json.dumps(status, ensure_ascii=False, indent=2), encoding="utf-8")
     publish_status(settings, status, log)
+    for item in devices:
+        error = item.get("last_error") or ""
+        if error:
+            log.info("device sync failed device=%s error=%s", item.get("device_id"), error)
     log.info(
         "cycle sync_enabled=%s network=%s devices=%s",
         settings.sync_enabled,
@@ -354,14 +445,61 @@ def build_reader(settings, device):
     return HikvisionReader(settings, http, device), http
 
 
-def acquire_single_instance():
+def mutex_error_label(code: int) -> str:
+    names = {
+        ERROR_ACCESS_DENIED: "ERROR_ACCESS_DENIED",
+        ERROR_ALREADY_EXISTS: "ERROR_ALREADY_EXISTS",
+    }
+    return names.get(int(code), f"ERROR_{int(code)}")
+
+
+def kernel32():
+    import ctypes
+    from ctypes import wintypes
+
+    library = ctypes.WinDLL("kernel32", use_last_error=True)
+    library.CreateMutexW.argtypes = [wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR]
+    library.CreateMutexW.restype = wintypes.HANDLE
+    library.CloseHandle.argtypes = [wintypes.HANDLE]
+    library.CloseHandle.restype = wintypes.BOOL
+    return library
+
+
+def classify_mutex_result(handle, error: int) -> str:
+    """Return 'ok' or 'exists'. A null handle is a Windows failure, not a second instance."""
+    if int(error) == ERROR_ALREADY_EXISTS:
+        return "exists"
+    if not handle:
+        label = mutex_error_label(error)
+        raise OSError(int(error), f"CreateMutexW failed: {label} (code {int(error)})")
+    return "ok"
+
+
+def close_mutex_handle(handle) -> None:
+    if not handle:
+        return
+    kernel32().CloseHandle(handle)
+
+
+def acquire_single_instance(log: logging.Logger | None = None, name: str = MUTEX_NAME):
     if os.name != "nt":
         return None
     import ctypes
 
-    handle = ctypes.windll.kernel32.CreateMutexW(None, False, MUTEX_NAME)
-    error = ctypes.windll.kernel32.GetLastError()
-    if not handle or error == 183:
+    library = kernel32()
+    handle = library.CreateMutexW(None, False, name)
+    error = ctypes.get_last_error()
+    try:
+        outcome = classify_mutex_result(handle, error)
+    except OSError:
+        label = mutex_error_label(error)
+        if log is not None:
+            log.error("mutex create failed error=%s code=%s", label, int(error))
+        raise
+    if outcome == "exists":
+        close_mutex_handle(handle)
+        if log is not None:
+            log.info("mutex denied error=ERROR_ALREADY_EXISTS code=%s", ERROR_ALREADY_EXISTS)
         return False
     return handle
 
@@ -374,30 +512,36 @@ def serve(wait_stop=None, *, once: bool = False) -> dict | None:
     data = HERE / "data"
     queue = LocalQueue(data)
     log = setup_logging(data / "logs")
-    holder = acquire_single_instance()
-    if holder is False:
-        log.info("another agent instance is already running")
-        print("Velcore Attendance Agent is already running.")
-        return None
-    settings = AttendanceSettings.from_env()
-    started_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-    status = None
-    while True:
-        settings, status = one_cycle(settings, queue, log, started_at)
-        intervals = [int(getattr(device, "sync_interval_seconds", 60) or 60) for device in settings.resolved_devices()]
-        wait_seconds = max(15, min(intervals or [60]))
-        if not settings.sync_enabled and once:
-            print("Hikvision sync is off. Neither device was contacted.")
-            return status
-        if once:
-            print(f"status={status['devices']}")
-            return status
-        stopped = wait_stop(wait_seconds * 1000) if wait_stop else False
-        if wait_stop is None:
-            time.sleep(wait_seconds)
-        elif stopped:
-            log.info("service stop requested")
-            return status
+    holder = None
+    try:
+        holder = acquire_single_instance(log)
+        if holder is False:
+            log.info("another agent instance is already running")
+            print("Velcore Attendance Agent is already running.")
+            return None
+        settings = AttendanceSettings.from_env()
+        started_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        status = None
+        while True:
+            settings, status = one_cycle(settings, queue, log, started_at)
+            intervals = [int(getattr(device, "sync_interval_seconds", 60) or 60) for device in settings.resolved_devices()]
+            wait_seconds = max(15, min(intervals or [60]))
+            if not settings.sync_enabled and once:
+                print("Hikvision sync is off. Neither device was contacted.")
+                return status
+            if once:
+                print(f"status={status['devices']}")
+                return status
+            stopped = wait_stop(wait_seconds * 1000) if wait_stop else False
+            if wait_stop is None:
+                time.sleep(wait_seconds)
+            elif stopped:
+                log.info("service stop requested")
+                return status
+    finally:
+        if holder not in (None, False):
+            close_mutex_handle(holder)
+            holder = None
 
 
 def main() -> None:

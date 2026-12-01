@@ -1,7 +1,9 @@
 import json
 import tempfile
 import unittest
+from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from attendance.isapi_client import HikvisionReader, IsapiRejected, assert_read_only, strip_sensitive
 from attendance.local_queue import LocalQueue
@@ -11,7 +13,7 @@ from attendance.dedup import event_fingerprint
 from attendance.classify import classify_direction, verification_kind, parse_event_time
 from attendance.devices import ENTRY_DEVICE_ID, EXIT_DEVICE_ID, DeviceConfig
 from attendance.isapi_contract import ENTRY_PROBE_GET
-from attendance.sync_service import sync_all, sync_once
+from attendance.sync_service import SYNC_EVENT_LIMIT, public_sync_error, recent_sync_window, sync_all, sync_once
 
 
 class FakeResponse:
@@ -167,6 +169,31 @@ class HikvisionReadTests(unittest.TestCase):
         with self.assertRaises(IsapiRejected):
             assert_read_only("POST", ENTRY_PROBE_GET)
 
+    def test_isapi_rejection_keeps_endpoint_and_status(self):
+        class Denied:
+            def request(self, method, url, json=None):
+                return FakeResponse({"statusString": "Invalid Operation"}, status=403)
+
+        settings = AttendanceSettings(
+            sync_enabled=True,
+            device_allowlist=(EXIT_DEVICE_ID,),
+            devices=(DeviceConfig(EXIT_DEVICE_ID, "192.168.1.202", "exit", username="exit-user", password="exit-pass"),),
+        )
+        with tempfile.TemporaryDirectory() as folder:
+            queue = LocalQueue(Path(folder))
+            result = sync_all(
+                settings,
+                {EXIT_DEVICE_ID: HikvisionReader(settings, Denied(), settings.devices[0])},
+                queue,
+                start="2026-11-30T00:00:00+05:00",
+                end="2026-11-30T23:59:59+05:00",
+                events_only=True,
+            )
+            message = queue._connect().execute("SELECT message FROM errors").fetchone()[0]
+        self.assertEqual(result["devices"][0]["error"], "ISAPI /ISAPI/AccessControl/AcsEvent returned 403")
+        self.assertEqual(message, "ISAPI /ISAPI/AccessControl/AcsEvent returned 403")
+        self.assertEqual(public_sync_error(IsapiRejected("ISAPI /ISAPI/System/deviceInfo returned 401")), "ISAPI /ISAPI/System/deviceInfo returned 401")
+
     def test_one_device_failure_does_not_stop_the_other(self):
         class Boom:
             def request(self, method, url, json=None):
@@ -202,6 +229,111 @@ class HikvisionReadTests(unittest.TestCase):
         self.assertEqual({item["device_id"] for item in result["devices"]}, {ENTRY_DEVICE_ID, EXIT_DEVICE_ID})
         self.assertTrue(all(item["device_contacted"] is False for item in result["devices"]))
         self.assertEqual(http.calls, [])
+
+    def test_allowlist_blocks_exit_even_when_it_is_enabled_and_has_a_reader(self):
+        settings = AttendanceSettings(
+            sync_enabled=True,
+            photo_persist_enabled=False,
+            device_allowlist=(ENTRY_DEVICE_ID,),
+            devices=(
+                DeviceConfig(ENTRY_DEVICE_ID, "192.168.1.201", "entry", username="entry-user", password="entry-pass", enabled=True),
+                DeviceConfig(EXIT_DEVICE_ID, "192.168.1.202", "exit", username="exit-user", password="exit-pass", enabled=True),
+            ),
+        )
+        entry_http = FakeHttp()
+        exit_http = FakeHttp()
+        readers = {
+            ENTRY_DEVICE_ID: HikvisionReader(settings, entry_http, settings.devices[0]),
+            EXIT_DEVICE_ID: HikvisionReader(settings, exit_http, settings.devices[1]),
+        }
+        with tempfile.TemporaryDirectory() as folder:
+            result = sync_all(
+                settings,
+                readers,
+                LocalQueue(Path(folder)),
+                start="2026-11-29T18:00:00+05:00",
+                end="2026-11-30T18:00:00+05:00",
+                events_only=True,
+                pic_enable=True,
+            )
+        by_id = {item["device_id"]: item for item in result["devices"]}
+        self.assertEqual(by_id[EXIT_DEVICE_ID]["status"], "not_allowed")
+        self.assertFalse(by_id[EXIT_DEVICE_ID]["device_contacted"])
+        self.assertEqual(exit_http.calls, [])
+        self.assertEqual(by_id[ENTRY_DEVICE_ID]["status"], "ok")
+        self.assertTrue(all("192.168.1.201" in call[1] for call in entry_http.calls))
+        self.assertTrue(all("192.168.1.202" not in call[1] for call in entry_http.calls))
+        body = entry_http.calls[0][2]["AcsEventCond"]
+        self.assertEqual(body["startTime"], "2026-11-29T18:00:00+05:00")
+        self.assertEqual(body["endTime"], "2026-11-30T18:00:00+05:00")
+        self.assertIs(body["picEnable"], False)
+        self.assertTrue(all("UserInfo" not in call[1] and "FDSearch" not in call[1] and "CardInfo" not in call[1] for call in entry_http.calls))
+        self.assertTrue(all("/LOCALS/pic/" not in call[1] for call in entry_http.calls))
+
+    def test_events_only_rejects_an_open_time_window_before_any_request(self):
+        settings = AttendanceSettings(sync_enabled=True, devices=(DeviceConfig(ENTRY_DEVICE_ID, "192.168.1.201", "entry"),))
+        http = FakeHttp()
+        with tempfile.TemporaryDirectory() as folder:
+            with self.assertRaises(ValueError):
+                sync_all(
+                    settings,
+                    {ENTRY_DEVICE_ID: HikvisionReader(settings, http, settings.devices[0])},
+                    LocalQueue(Path(folder)),
+                    events_only=True,
+                    start="",
+                    end="",
+                )
+        self.assertEqual(http.calls, [])
+
+    def test_first_sync_stops_at_100_events(self):
+        class Pages:
+            def __init__(self):
+                self.calls = []
+
+            def request(self, method, url, json=None):
+                self.calls.append((method, url, json))
+                start = len(self.calls) * 100
+                return FakeResponse(
+                    {
+                        "AcsEvent": {
+                            "InfoList": [
+                                {
+                                    "serialNo": start + offset,
+                                    "time": "2026-11-30T09:00:00+05:00",
+                                    "employeeNoString": "1001",
+                                    "major": 5,
+                                    "minor": 1,
+                                }
+                                for offset in range(30)
+                            ]
+                        }
+                    }
+                )
+
+        settings = AttendanceSettings(
+            sync_enabled=True,
+            device_allowlist=(ENTRY_DEVICE_ID,),
+            devices=(DeviceConfig(ENTRY_DEVICE_ID, "192.168.1.201", "entry", enabled=True),),
+        )
+        http = Pages()
+        with tempfile.TemporaryDirectory() as folder:
+            result = sync_all(
+                settings,
+                {ENTRY_DEVICE_ID: HikvisionReader(settings, http, settings.devices[0])},
+                LocalQueue(Path(folder)),
+                start="2026-11-29T18:00:00+05:00",
+                end="2026-11-30T18:00:00+05:00",
+                events_only=True,
+            )
+        self.assertEqual(SYNC_EVENT_LIMIT, 100)
+        self.assertEqual(result["devices"][0]["fetched"], 100)
+        self.assertEqual(len(http.calls), 4)
+
+    def test_recent_window_is_twenty_four_hours_in_tashkent(self):
+        moment = datetime(2026, 11, 30, 18, 0, tzinfo=ZoneInfo("Asia/Tashkent"))
+        start, end = recent_sync_window(moment)
+        self.assertEqual(start, "2026-11-29T18:00:00+05:00")
+        self.assertEqual(end, "2026-11-30T18:00:00+05:00")
 
 
 if __name__ == "__main__":
