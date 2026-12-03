@@ -23,7 +23,15 @@ from attendance.device_admin import (
 )
 from attendance.devices import ENTRY_DEVICE_ID, EXIT_DEVICE_ID
 from attendance.calculations import day_rows, timesheet
-from attendance.erp_store import confirm_link, list_erp_users, remember_event, remember_photo_meta, report_agent, upsert_profile
+from attendance.erp_store import (
+    confirm_link,
+    list_erp_users,
+    reconcile_attendance_links,
+    remember_event,
+    remember_photo_meta,
+    report_agent,
+    upsert_profile,
+)
 from attendance.models import (
     AttendanceAgentReport,
     AttendanceCard,
@@ -47,6 +55,11 @@ TASHKENT = ZoneInfo("Asia/Tashkent")
 class LinkBody(BaseModel):
     user_id: int
     hikvision_employee_no: str
+
+
+class ReconcileBody(BaseModel):
+    create_missing: bool = False
+    department: str = "Kesish"
 
 
 class AgentReportBody(BaseModel):
@@ -168,6 +181,24 @@ def create_link(body: LinkBody, db: Session = Depends(get_db), user: User = Depe
         db.rollback()
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {"hikvision_employee_no": link.hikvision_employee_no, "user_id": link.user_id, "status": link.status}
+
+
+@router.post("/links/reconcile")
+def reconcile_links(body: ReconcileBody, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """Fill names from events, rematch ERP users, optionally create missing employees."""
+    _manage(db, user)
+    try:
+        result = reconcile_attendance_links(
+            db,
+            user.username,
+            create_missing=bool(body.create_missing),
+            department=str(body.department or "Kesish"),
+        )
+        db.commit()
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return result
 
 
 @router.get("/today")

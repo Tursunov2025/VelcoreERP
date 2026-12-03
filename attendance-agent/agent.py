@@ -170,12 +170,15 @@ def export_pending(settings: AttendanceSettings, queue: LocalQueue, log: logging
     for device_id, items in grouped.items():
         sample = items[0]["payload"]
         events = []
+        profiles_by_employee: dict[str, dict] = {}
         for item in items:
             payload = item["payload"]
+            employee_no = str(payload.get("employeeNoString") or payload.get("employeeNo") or "").strip()
+            name = str(payload.get("name") or "").strip()
             events.append(
                 {
-                    "employeeNoString": payload.get("employeeNoString") or payload.get("employeeNo"),
-                    "name": payload.get("name") or "",
+                    "employeeNoString": employee_no,
+                    "name": name,
                     "time": payload.get("time"),
                     "source_device_id": payload.get("source_device_id"),
                     "device_ip": payload.get("device_ip"),
@@ -185,12 +188,20 @@ def export_pending(settings: AttendanceSettings, queue: LocalQueue, log: logging
                     "attendanceStatus": payload.get("attendance_status_raw") or payload.get("attendanceStatus"),
                     "major": payload.get("major"),
                     "minor": payload.get("minor"),
+                    "userType": payload.get("userType") or "",
                 }
             )
+            if employee_no and name and employee_no not in profiles_by_employee:
+                profiles_by_employee[employee_no] = {
+                    "employeeNo": employee_no,
+                    "name": name,
+                    "userType": payload.get("userType") or "",
+                }
         body = {
             "device_key": device_id,
             "host": sample.get("device_ip") or "",
             "role": sample.get("device_role") or "",
+            "profiles": list(profiles_by_employee.values()),
             "events": events,
         }
         try:

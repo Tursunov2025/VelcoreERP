@@ -10,8 +10,8 @@ from sqlalchemy.pool import StaticPool
 
 import models  # noqa: F401
 from attendance.device_admin import probe_device, validate_endpoint
-from attendance.erp_store import confirm_link, remember_event, remember_photo_meta, upsert_profile
-from attendance.models import AttendanceAgentToken, AttendanceDevice, AttendanceEvent, AttendancePhoto
+from attendance.erp_store import confirm_link, reconcile_attendance_links, remember_event, remember_photo_meta, upsert_profile
+from attendance.models import AttendanceAgentToken, AttendanceDevice, AttendanceEmployeeLink, AttendanceEvent, AttendancePhoto, AttendanceProfile
 from auth.deps import get_current_user
 from database import Base, get_db
 from migrations.attendance_hikvision import upgrade
@@ -272,6 +272,65 @@ class AttendanceErpTests(unittest.TestCase):
         finally:
             os.environ.pop("ATTENDANCE_DEVICE_CREDENTIAL_KEY", None)
             os.environ.pop("ATTENDANCE_AGENT_TOKEN", None)
+
+    def test_event_name_fills_profile_and_name_match_links(self):
+        named = User(username="named", role="operator", is_active=True)
+        self.db.add(named)
+        self.db.flush()
+        self.db.add(UserIdentityProfile(user_id=named.id, employee_id="", full_name="Журахонов Жавохирхон"))
+        self.db.commit()
+        row, created = remember_event(
+            self.db,
+            {
+                "serialNo": 301,
+                "time": "2026-12-03T09:00:00",
+                "employeeNoString": "301",
+                "name": "Журахонов Жавохирхон",
+                "currentVerifyMode": "face",
+            },
+            "entry-201",
+            "192.168.1.201",
+            "entry",
+        )
+        self.db.commit()
+        self.assertTrue(created)
+        profile = self.db.query(AttendanceProfile).filter(AttendanceProfile.hikvision_employee_no == "301").one()
+        self.assertEqual(profile.name, "Журахонов Жавохирхон")
+        link = self.db.query(AttendanceEmployeeLink).filter(AttendanceEmployeeLink.hikvision_employee_no == "301").one()
+        self.assertEqual(link.status, "linked")
+        self.assertEqual(link.user_id, named.id)
+        self.assertEqual(link.link_source, "auto_full_name")
+        self.assertEqual(row.user_id, named.id)
+        identity = self.db.query(UserIdentityProfile).filter(UserIdentityProfile.user_id == named.id).one()
+        self.assertEqual(identity.employee_id, "301")
+
+    def test_reconcile_creates_missing_erp_user_once(self):
+        remember_event(
+            self.db,
+            {
+                "serialNo": 88,
+                "time": "2026-12-03T10:00:00",
+                "employeeNoString": "388",
+                "name": "Yangi Xodim",
+            },
+            "exit-202",
+            "192.168.1.202",
+            "exit",
+        )
+        self.db.commit()
+        first = reconcile_attendance_links(self.db, "admin", create_missing=True)
+        self.db.commit()
+        second = reconcile_attendance_links(self.db, "admin", create_missing=True)
+        self.db.commit()
+        self.assertEqual(first["created_users"], 1)
+        self.assertEqual(second["created_users"], 0)
+        link = self.db.query(AttendanceEmployeeLink).filter(AttendanceEmployeeLink.hikvision_employee_no == "388").one()
+        self.assertEqual(link.status, "linked")
+        self.assertEqual(first["manual_count"], 0)
+        client = self._client(self.admin)
+        body = client.post("/attendance/links/reconcile", json={"create_missing": False})
+        self.assertEqual(body.status_code, 200)
+        self.assertIn("rematched", body.json())
 
 
 if __name__ == "__main__":
