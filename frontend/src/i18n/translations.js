@@ -145,6 +145,9 @@ const uz_latn = {
     submitting: "Kirish...",
     refreshUsers: "Foydalanuvchilarni yangilash",
     loading: "Yuklanmoqda...",
+    usersTimeout: "Server javob bermadi. Qayta urinib ko‘ring.",
+    usersError: "Foydalanuvchilar ro‘yxati yuklanmadi. Qayta urinib ko‘ring.",
+    usersEmpty: "Faol foydalanuvchi topilmadi.",
     error: "Login yoki parol xato",
   },
   dashboard: {
@@ -1059,6 +1062,9 @@ const uz_cyrl = {
     submitting: "Кириш...",
     refreshUsers: "Фойдаланувchilarni yangilash",
     loading: "Юкlanmoqda...",
+    usersTimeout: "Server javob bermadi. Qayta urinib ko‘ring.",
+    usersError: "Foydalanuvchilar ro‘yxati yuklanmadi. Qayta urinib ko‘ring.",
+    usersEmpty: "Faol foydalanuvchi topilmadi.",
     error: "Login yoki parol xato",
   },
   dashboard: {
@@ -1178,6 +1184,9 @@ const ru = {
     submitting: "Вход...",
     refreshUsers: "Обновить пользователей",
     loading: "Загрузка...",
+    usersTimeout: "Сервер не ответил. Повторите попытку.",
+    usersError: "Список пользователей не загрузился. Повторите попытку.",
+    usersEmpty: "Активные пользователи не найдены.",
     error: "Неверный логин или пароль",
   },
   dashboard: {
@@ -1418,6 +1427,9 @@ const en = {
     submitting: "Signing in...",
     refreshUsers: "Refresh users",
     loading: "Loading...",
+    usersTimeout: "The server did not respond. Try again.",
+    usersError: "The user list did not load. Try again.",
+    usersEmpty: "No active users were found.",
     error: "Invalid username or password",
   },
   dashboard: {
