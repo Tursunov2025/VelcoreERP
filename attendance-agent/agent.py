@@ -35,11 +35,12 @@ def setup_logging(folder: Path) -> logging.Logger:
     folder.mkdir(parents=True, exist_ok=True)
     handler = RotatingFileHandler(folder / "agent.log", maxBytes=1_000_000, backupCount=5, encoding="utf-8")
     handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
-    log = logging.getLogger("attendance.agent")
-    log.setLevel(logging.INFO)
-    log.handlers = [handler]
-    log.propagate = False
-    return log
+    for name in ("attendance.agent", "attendance.sync", "attendance.isapi"):
+        named = logging.getLogger(name)
+        named.setLevel(logging.INFO)
+        named.handlers = [handler]
+        named.propagate = False
+    return logging.getLogger("attendance.agent")
 
 
 def load_env_file(path: Path) -> None:
@@ -298,7 +299,7 @@ def one_cycle(settings: AttendanceSettings, queue: LocalQueue, log: logging.Logg
                     continue
                 readers[device.device_id] = reader
                 clients.append(http)
-            result = sync_all(settings, readers, queue)
+            result = sync_all(settings, readers, queue, log=log)
         finally:
             for http in clients:
                 http.close()
@@ -354,14 +355,24 @@ def build_reader(settings, device):
     return HikvisionReader(settings, http, device), http
 
 
-def acquire_single_instance():
+def release_single_instance(handle) -> None:
+    if not handle or os.name != "nt":
+        return
+    import ctypes
+
+    ctypes.windll.kernel32.CloseHandle(handle)
+
+
+def acquire_single_instance(name: str = MUTEX_NAME):
     if os.name != "nt":
         return None
     import ctypes
 
-    handle = ctypes.windll.kernel32.CreateMutexW(None, False, MUTEX_NAME)
+    handle = ctypes.windll.kernel32.CreateMutexW(None, False, name)
     error = ctypes.windll.kernel32.GetLastError()
     if not handle or error == 183:
+        if handle:
+            ctypes.windll.kernel32.CloseHandle(handle)
         return False
     return handle
 

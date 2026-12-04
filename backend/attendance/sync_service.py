@@ -2,16 +2,22 @@
 
 from __future__ import annotations
 
+import logging
+import uuid
+from datetime import datetime
 from typing import Any
 
-from attendance.classify import classify_direction, verification_kind
+from attendance.classify import classify_direction, parse_event_time, verification_kind
 from attendance.dedup import event_fingerprint, photo_fingerprint
 from attendance.devices import DeviceConfig
-from attendance.isapi_client import HikvisionReader, strip_sensitive
+from attendance.event_window import TASHKENT, event_windows
+from attendance.isapi_client import HikvisionReader, IsapiRejected, strip_sensitive
 from attendance.isapi_contract import PAGE_SIZE
 from attendance.local_queue import LocalQueue
 from attendance.photo_store import store_production_photo
 from attendance.settings import AttendanceSettings
+
+sync_log = logging.getLogger("attendance.sync")
 
 PROFILE_FIELDS = (
     "employeeNo",
@@ -33,7 +39,14 @@ def _pages(reader: HikvisionReader, path: str, cond_key: str, cond: dict) -> lis
     rows: list[dict] = []
     position = 0
     while True:
-        body = {cond_key: {**cond, "searchID": "velcore-read", "searchResultPosition": position, "maxResults": PAGE_SIZE}}
+        body = {
+            cond_key: {
+                **cond,
+                "searchID": uuid.uuid4().hex,
+                "searchResultPosition": position,
+                "maxResults": PAGE_SIZE,
+            }
+        }
         payload = reader.request_json("POST", path, body)
         found = _first_list(payload)
         rows.extend(found)
@@ -121,6 +134,34 @@ def _stamp(event: dict, device: DeviceConfig) -> dict:
     return strip_sensitive(stamped)
 
 
+def _event_pages(reader: HikvisionReader, start: str, end: str, *, pictures: bool) -> list[dict]:
+    cond = {"major": 5, "minor": 0, "startTime": start, "endTime": end}
+    if pictures:
+        cond["picEnable"] = True
+    return _pages(reader, "/ISAPI/AccessControl/AcsEvent", "AcsEventCond", cond)
+
+
+def _windows_for(queue: LocalQueue, device_id: str, start: str, end: str) -> list[tuple[str, str]]:
+    if start and end:
+        return [(start, end)]
+    last = None
+    raw = queue.latest_event_time(device_id)
+    if raw:
+        try:
+            last = parse_event_time(raw)
+        except ValueError:
+            last = None
+    return event_windows(datetime.now(TASHKENT), last)
+
+
+def _add_counts(total: dict | None, part: dict) -> dict:
+    if total is None:
+        return dict(part)
+    for key in ("fetched", "new_events", "new_photos", "duplicate_photos", "flagged"):
+        total[key] = int(total.get(key) or 0) + int(part.get(key) or 0)
+    return total
+
+
 def ingest_events(
     reader: HikvisionReader,
     queue: LocalQueue,
@@ -129,12 +170,12 @@ def ingest_events(
     end: str,
     device: DeviceConfig | None = None,
 ) -> dict:
-    events = _pages(
-        reader,
-        "/ISAPI/AccessControl/AcsEvent",
-        "AcsEventCond",
-        {"major": 5, "minor": 0, "startTime": start, "endTime": end, "picEnable": True},
-    )
+    try:
+        events = _event_pages(reader, start, end, pictures=True)
+    except IsapiRejected as exc:
+        if "returned 400" not in str(exc):
+            raise
+        events = _event_pages(reader, start, end, pictures=False)
     device = device or _device_for(settings, reader)
     new_events = 0
     new_photos = 0
@@ -188,6 +229,36 @@ def ingest_events(
     }
 
 
+def _public_failure(device: DeviceConfig, exc: Exception) -> str:
+    error_name = type(exc).__name__
+    detail = str(exc).replace("\r", " ").replace("\n", " ")
+    for secret in (getattr(device, "username", ""), getattr(device, "password", "")):
+        if secret:
+            detail = detail.replace(secret, "[REDACTED]")
+    detail = detail[:240]
+    return f"{error_name}: {detail}" if detail else error_name
+
+
+def _log_device_failure(
+    logger: logging.Logger,
+    queue: LocalQueue,
+    device: DeviceConfig,
+    exc: Exception,
+    attempt: int,
+    *,
+    operation: str,
+) -> str:
+    message = _public_failure(device, exc)
+    queue.log_error(f"{operation}:{device.device_id}", message, attempt)
+    logger.warning(
+        "device sync failed device=%s error=%s attempt=%s",
+        device.device_id,
+        message,
+        attempt,
+    )
+    return message
+
+
 def sync_once(
     settings: AttendanceSettings,
     reader: HikvisionReader | None,
@@ -229,6 +300,7 @@ def sync_all(
     *,
     start: str = "",
     end: str = "",
+    log: logging.Logger | None = None,
 ) -> dict:
     """Each terminal is isolated. A failure on one does not stop the other."""
     reports: list[dict] = []
@@ -247,6 +319,7 @@ def sync_all(
         queue.heartbeat("sync_disabled")
         return {"status": "sync_disabled", "device_contacted": False, "devices": reports, **queue.counts()}
 
+    logger = log or sync_log
     any_error = False
     any_ok = False
     for device in settings.resolved_devices():
@@ -264,21 +337,36 @@ def sync_all(
             continue
         reader = readers.get(device.device_id)
         error_name = ""
+        error_text = ""
         result = None
         for attempt in (1, 2):
             try:
                 if reader is None:
                     raise RuntimeError("reader_missing")
                 reader.device = device
-                profiles = collect_profiles(reader)
-                for profile in profiles:
-                    queue.remember_profile(device.device_id, profile)
-                result = ingest_events(reader, queue, settings, start, end, device=device)
+                try:
+                    profiles = collect_profiles(reader)
+                    for profile in profiles:
+                        queue.remember_profile(device.device_id, profile)
+                except Exception as exc:
+                    _log_device_failure(logger, queue, device, exc, attempt, operation="profiles")
+                result = None
+                for window_start, window_end in _windows_for(queue, device.device_id, start, end):
+                    part = ingest_events(reader, queue, settings, window_start, window_end, device=device)
+                    result = _add_counts(result, part)
+                    logger.info(
+                        "device read device=%s status=ok start=%s end=%s fetched=%s new_events=%s",
+                        device.device_id,
+                        window_start,
+                        window_end,
+                        part.get("fetched"),
+                        part.get("new_events"),
+                    )
                 error_name = ""
                 break
             except Exception as exc:
                 error_name = type(exc).__name__
-                queue.log_error(f"sync:{device.device_id}", error_name, attempt)
+                error_text = _log_device_failure(logger, queue, device, exc, attempt, operation="sync")
         if result is not None and not error_name:
             queue.heartbeat_device(device.device_id, device.host, device.role, "ok", "")
             reports.append(
@@ -294,7 +382,7 @@ def sync_all(
             any_ok = True
         else:
             any_error = True
-            queue.heartbeat_device(device.device_id, device.host, device.role, "error", error_name)
+            queue.heartbeat_device(device.device_id, device.host, device.role, "error", error_text or error_name)
             reports.append(
                 {
                     "device_id": device.device_id,
@@ -303,6 +391,7 @@ def sync_all(
                     "status": "error",
                     "device_contacted": reader is not None,
                     "error": error_name,
+                    "detail": error_text,
                 }
             )
     if any_error and any_ok:

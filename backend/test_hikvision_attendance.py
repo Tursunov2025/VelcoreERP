@@ -204,5 +204,182 @@ class HikvisionReadTests(unittest.TestCase):
         self.assertEqual(http.calls, [])
 
 
+    def test_face_search_rejection_does_not_block_events(self):
+        class FaceDenied(FakeHttp):
+            def request(self, method, url, json=None):
+                self.calls.append((method, url, json))
+                if "/FDLib/FDSearch" in url:
+                    return FakeResponse({"statusString": "Unauthorized", "subStatusCode": "loginError"}, status=401)
+                return super().request(method, url, json)
+
+        settings = AttendanceSettings(sync_enabled=True, devices=(DeviceConfig(ENTRY_DEVICE_ID, "192.168.1.201", "entry", username="door", password="secret-value"),))
+        http = FaceDenied()
+        readers = {ENTRY_DEVICE_ID: HikvisionReader(settings, http, settings.devices[0])}
+        with tempfile.TemporaryDirectory() as folder:
+            result = sync_all(
+                settings,
+                readers,
+                LocalQueue(Path(folder)),
+                start="2026-12-04T00:00:00+05:00",
+                end="2026-12-04T23:59:59+05:00",
+            )
+        self.assertEqual(result["devices"][0]["status"], "ok")
+        self.assertEqual(result["devices"][0]["new_events"], 1)
+        self.assertNotIn("secret-value", result["devices"][0].get("detail", ""))
+
+    def test_event_search_400_retries_without_pictures(self):
+        class PictureRejected(FakeHttp):
+            def request(self, method, url, json=None):
+                if url.endswith("/ISAPI/AccessControl/AcsEvent?format=json") and json["AcsEventCond"].get("picEnable"):
+                    self.calls.append((method, url, json))
+                    return FakeResponse({"statusString": "Invalid Content", "subStatusCode": "badParameters"}, status=400)
+                return super().request(method, url, json)
+
+        settings = AttendanceSettings(sync_enabled=True, devices=(DeviceConfig(ENTRY_DEVICE_ID, "192.168.1.201", "entry"),))
+        http = PictureRejected()
+        with tempfile.TemporaryDirectory() as folder:
+            result = sync_all(
+                settings,
+                {ENTRY_DEVICE_ID: HikvisionReader(settings, http, settings.devices[0])},
+                LocalQueue(Path(folder)),
+                start="2026-12-04T08:00:00+05:00",
+                end="2026-12-04T09:00:00+05:00",
+            )
+        acs = [call for call in http.calls if call[1].endswith("/ISAPI/AccessControl/AcsEvent?format=json")]
+        self.assertEqual(len(acs), 2)
+        self.assertTrue(acs[0][2]["AcsEventCond"].get("picEnable"))
+        self.assertNotIn("picEnable", acs[1][2]["AcsEventCond"])
+        self.assertEqual(result["devices"][0]["status"], "ok")
+
+    def test_empty_window_is_replaced_with_tashkent_range(self):
+        settings = AttendanceSettings(sync_enabled=True, devices=(DeviceConfig(ENTRY_DEVICE_ID, "192.168.1.201", "entry"),))
+        http = FakeHttp()
+        with tempfile.TemporaryDirectory() as folder:
+            sync_all(settings, {ENTRY_DEVICE_ID: HikvisionReader(settings, http, settings.devices[0])}, LocalQueue(Path(folder)))
+        acs = [call for call in http.calls if "AcsEvent" in call[1]]
+        cond = acs[0][2]["AcsEventCond"]
+        self.assertTrue(cond["startTime"].endswith("+05:00"))
+        self.assertTrue(cond["endTime"].endswith("+05:00"))
+        self.assertLess(cond["startTime"], cond["endTime"])
+
+    def test_final_401_is_authentication_failure_and_hides_the_password(self):
+        import httpx
+
+        def handler(request):
+            return httpx.Response(401, headers={"www-authenticate": 'Digest realm="hik", nonce="n", qop="auth"'})
+
+        client = httpx.Client(auth=httpx.DigestAuth("door-user", "secret-value"), transport=httpx.MockTransport(handler))
+        device = DeviceConfig(ENTRY_DEVICE_ID, "192.168.1.201", "entry", username="door-user", password="secret-value")
+        reader = HikvisionReader(AttendanceSettings(sync_enabled=True), client, device)
+        with self.assertRaises(IsapiRejected) as raised:
+            reader.request_json("GET", "/ISAPI/System/deviceInfo")
+        self.assertIn("returned 401", str(raised.exception))
+        self.assertNotIn("secret-value", str(raised.exception))
+        self.assertNotIn("Authorization", str(raised.exception))
+
+    def test_digest_challenge_is_not_the_final_error(self):
+        import httpx
+
+        def handler(request):
+            if request.headers.get("authorization"):
+                return httpx.Response(200, json={"DeviceInfo": {"model": "DS-K1T341AMF"}})
+            return httpx.Response(
+                401,
+                headers={"www-authenticate": 'Digest realm="hik", nonce="abc", qop="auth", algorithm=MD5, opaque="y"'},
+            )
+
+        client = httpx.Client(auth=httpx.DigestAuth("door-user", "secret-value"), transport=httpx.MockTransport(handler))
+        device = DeviceConfig(ENTRY_DEVICE_ID, "192.168.1.201", "entry", username="door-user", password="secret-value")
+        reader = HikvisionReader(AttendanceSettings(sync_enabled=True), client, device)
+        payload = reader.request_json("GET", "/ISAPI/System/deviceInfo")
+        self.assertEqual(payload["DeviceInfo"]["model"], "DS-K1T341AMF")
+
+    def test_unknown_isapi_path_is_rejected_before_the_network(self):
+        http = FakeHttp()
+        reader = HikvisionReader(
+            AttendanceSettings(sync_enabled=True),
+            http,
+            DeviceConfig(ENTRY_DEVICE_ID, "192.168.1.201", "entry"),
+        )
+        with self.assertRaises(IsapiRejected) as raised:
+            reader.request_json("POST", "/ISAPI/AccessControl/UserInfo/Modify")
+        self.assertIn("blocked ISAPI path", str(raised.exception))
+        self.assertEqual(http.calls, [])
+
+    def test_secret_status_does_not_echo_file_contents(self):
+        import sys
+
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "attendance-agent"))
+        from credentials import secret_file_status
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "entry-201.bin"
+            path.write_bytes(b"secret-value-should-stay-hidden")
+            report = secret_file_status(folder)
+        encoded = json.dumps(report)
+        self.assertNotIn("secret-value-should-stay-hidden", encoded)
+        self.assertTrue(report["files"]["entry-201.bin"]["exists"])
+        self.assertTrue(report["files"]["entry-201.bin"]["readable"])
+        self.assertFalse(report["files"]["exit-202.bin"]["exists"])
+
+    def test_second_agent_instance_is_rejected(self):
+        import sys
+
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "attendance-agent"))
+        from agent import acquire_single_instance, release_single_instance
+
+        first = acquire_single_instance("Global\\VelcoreAttendanceAgentUnitTest")
+        try:
+            self.assertNotEqual(first, False)
+            self.assertIs(acquire_single_instance(), False)
+        finally:
+            release_single_instance(first)
+
+    def test_api_outage_leaves_events_unpushed_until_accept(self):
+        import sys
+        import urllib.error
+        from unittest.mock import patch
+
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "attendance-agent"))
+        from agent import export_pending
+
+        settings = AttendanceSettings(sync_enabled=True)
+        with tempfile.TemporaryDirectory() as folder:
+            queue = LocalQueue(Path(folder))
+            queue.remember_event(
+                "fp-1",
+                7,
+                "1001",
+                {"source_device_id": "entry-201", "device_ip": "192.168.1.201", "device_role": "entry", "time": "2026-12-04T09:00:00+05:00", "serialNo": 7, "employeeNoString": "1001"},
+            )
+            with patch.dict("os.environ", {"ATTENDANCE_API_URL": "https://erp.example", "ATTENDANCE_AGENT_TOKEN": "token"}):
+                with patch("agent.urllib.request.urlopen", side_effect=urllib.error.URLError("down")):
+                    export_pending(settings, queue, logging_stub())
+                self.assertEqual(queue.pending_events()[0]["fingerprint"], "fp-1")
+
+                class Response:
+                    def __enter__(self):
+                        return self
+
+                    def __exit__(self, *args):
+                        return False
+
+                    def read(self):
+                        return b"{}"
+
+                with patch("agent.urllib.request.urlopen", return_value=Response()):
+                    export_pending(settings, queue, logging_stub())
+            self.assertEqual(queue.pending_events(), [])
+
+
+class _Log:
+    def info(self, *args, **kwargs):
+        return None
+
+
+def logging_stub():
+    return _Log()
+
+
 if __name__ == "__main__":
     unittest.main()
