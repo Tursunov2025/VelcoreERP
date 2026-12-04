@@ -13,6 +13,16 @@ from auth.deps import get_current_user, require_admin
 from auth.print_agent import require_print_agent
 from database import get_db
 from models import User
+from services.feature_flags import print_agent_enabled
+from services.detail_traceability import build_detail_label_png
+from services.detail_print_jobs import (
+    claim_detail_print_job,
+    complete_detail_print_job,
+    fail_detail_print_job,
+    get_detail_print_job,
+    retry_detail_print_job,
+    serialize_detail_print_job,
+)
 from services.print_jobs import (
     build_label_bytes_for_job,
     complete_print_job,
@@ -35,10 +45,102 @@ class PrintFailedBody(BaseModel):
     error_message: str = ""
 
 
+class DetailPrintClaimBody(BaseModel):
+    printer_name: str
+
+
 class AgentHeartbeatBody(BaseModel):
     printer_name: str
     hostname: str = ""
     agent_version: str = "1.0.0"
+
+
+
+def _require_detail_print_agent_enabled():
+    if not print_agent_enabled():
+        raise HTTPException(
+            status_code=503,
+            detail="Detail print agent is disabled on the server",
+        )
+
+
+@router.post("/printing/detail-jobs/claim")
+def api_claim_detail_print_job(
+    body: DetailPrintClaimBody,
+    db: Session = Depends(get_db),
+    _: None = Depends(require_print_agent),
+):
+    _require_detail_print_agent_enabled()
+    try:
+        job = claim_detail_print_job(db, body.printer_name)
+        db.commit()
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    if not job:
+        return {"job": None}
+
+    return {
+        "job": {
+            **serialize_detail_print_job(job),
+            "label_url": f"/printing/detail-jobs/{job.id}/label.png",
+        }
+    }
+
+
+@router.get("/printing/detail-jobs/{job_id}/label.png")
+def api_detail_print_label(
+    job_id: int,
+    db: Session = Depends(get_db),
+    _: None = Depends(require_print_agent),
+):
+    _require_detail_print_agent_enabled()
+    job = get_detail_print_job(db, job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Detail print job not found")
+    if job.status != "printing":
+        raise HTTPException(status_code=409, detail="Job is not claimed")
+
+    try:
+        data = build_detail_label_png(job.detail_qr)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail="Could not build detail label") from exc
+
+    return Response(content=data, media_type="image/png")
+
+
+@router.post("/printing/detail-jobs/{job_id}/complete")
+def api_complete_detail_print_job(
+    job_id: int,
+    db: Session = Depends(get_db),
+    _: None = Depends(require_print_agent),
+):
+    _require_detail_print_agent_enabled()
+    try:
+        job = complete_detail_print_job(db, job_id)
+        db.commit()
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return serialize_detail_print_job(job)
+
+
+@router.post("/printing/detail-jobs/{job_id}/failed")
+def api_fail_detail_print_job(
+    job_id: int,
+    body: PrintFailedBody,
+    db: Session = Depends(get_db),
+    _: None = Depends(require_print_agent),
+):
+    _require_detail_print_agent_enabled()
+    try:
+        job = fail_detail_print_job(db, job_id, body.error_message)
+        db.commit()
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return serialize_detail_print_job(job)
 
 
 @router.get("/printing/jobs/pending")
@@ -145,6 +247,22 @@ def admin_printing_dashboard(
     _user: User = Depends(require_admin),
 ):
     return printing_dashboard(db)
+
+
+
+@admin_router.post("/printing/detail-jobs/{job_id}/retry")
+def admin_retry_detail_print_job(
+    job_id: int,
+    db: Session = Depends(get_db),
+    _user: User = Depends(require_admin),
+):
+    try:
+        job = retry_detail_print_job(db, job_id)
+        db.commit()
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return serialize_detail_print_job(job)
 
 
 @admin_router.post("/printing/jobs/{job_id}/retry")
