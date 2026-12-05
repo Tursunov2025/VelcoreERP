@@ -4252,3 +4252,66 @@ class DetailPrintJob(Base):
     error_message = Column(Text, default="", nullable=False)
 
     detail_qr = relationship("MesDetailQR")
+
+
+class BomFolderImportProject(Base):
+    """Working selection set for a constructor-folder BOM import."""
+
+    __tablename__ = "bom_folder_import_projects"
+
+    id = Column(Integer, primary_key=True)
+    username = Column(String, nullable=False, index=True)
+    root_id = Column(String, nullable=False, index=True)
+    selections_json = Column(Text, default="[]")
+    created_at = Column(DateTime, default=utcnow)
+    updated_at = Column(DateTime, default=utcnow)
+
+
+class BomFolderImportBatch(Base):
+    """One import attempt. A failed attempt stores the error after rollback."""
+
+    __tablename__ = "bom_folder_import_batches"
+
+    id = Column(Integer, primary_key=True)
+    project_id = Column(Integer, nullable=True, index=True)
+    username = Column(String, nullable=False, index=True)
+    root_id = Column(String, nullable=False)
+    status = Column(String, nullable=False)
+    summary_json = Column(Text, default="{}")
+    error_message = Column(Text, default="")
+    created_at = Column(DateTime, default=utcnow)
+
+
+class BomFolderImportBatchRow(Base):
+    __tablename__ = "bom_folder_import_batch_rows"
+
+    id = Column(Integer, primary_key=True)
+    batch_id = Column(Integer, ForeignKey("bom_folder_import_batches.id"), index=True, nullable=False)
+    template_id = Column(Integer, nullable=True, index=True)
+    fingerprint = Column(String, nullable=False, index=True)
+    detail_name = Column(String, default="")
+    status = Column(String, nullable=False)
+    message = Column(Text, default="")
+    bom_line_id = Column(Integer, nullable=True)
+    part_id = Column(Integer, nullable=True)
+
+    batch = relationship("BomFolderImportBatch")
+
+
+class BomFolderImportSource(Base):
+    """Source fingerprint already written onto one template BOM."""
+
+    __tablename__ = "bom_folder_import_sources"
+    __table_args__ = (
+        UniqueConstraint("template_id", "fingerprint", name="uq_bom_folder_import_source"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    template_id = Column(Integer, nullable=False, index=True)
+    fingerprint = Column(String, nullable=False)
+    content_sha256 = Column(String, nullable=False)
+    relative_path = Column(Text, default="")
+    bom_line_id = Column(Integer, nullable=True)
+    part_id = Column(Integer, nullable=True)
+    batch_id = Column(Integer, nullable=True)
+    created_at = Column(DateTime, default=utcnow)

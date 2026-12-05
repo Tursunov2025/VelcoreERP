@@ -10,7 +10,7 @@ export default function LoginPage() {
   const { login, loginError, isSubmitting } = useAuth();
   const { branding, assetUrl } = useBranding();
   const { t } = useLocale();
-  const { users, loading, error, fetchUsers } = useUsers({ enabled: true, forLogin: true });
+  const { users, loading, settled, errorCode, fetchUsers } = useUsers({ enabled: true, forLogin: true });
   const [loginUser, setLoginUser] = useState("");
   const [loginPassword, setLoginPassword] = useState("");
 
@@ -19,6 +19,13 @@ export default function LoginPage() {
     await login(loginUser, loginPassword);
   };
 
+  const usersMessage = errorCode === "request_timeout"
+    ? t("login.usersTimeout")
+    : errorCode
+      ? t("login.usersError")
+      : settled && !loading && users.length === 0
+        ? t("login.usersEmpty")
+        : "";
   const loginLogo = branding.logo_login || branding.logo_main;
   const tagline =
     !branding.tagline || branding.tagline === "Professional CRM / ERP tizimi"
@@ -62,7 +69,11 @@ export default function LoginPage() {
                 </option>
               ))}
             </select>
-            {error && <p className="mt-2 text-sm text-red-500">{error}</p>}
+            {usersMessage && (
+              <p className={`mt-2 text-sm ${errorCode ? "text-red-500" : "text-[var(--brand-muted)]"}`}>
+                {usersMessage}
+              </p>
+            )}
           </div>
           <div>
             <label className="mb-2 block text-sm font-medium text-[var(--brand-muted)]">

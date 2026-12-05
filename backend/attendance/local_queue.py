@@ -106,6 +106,27 @@ class LocalQueue:
             ).fetchall()
         return [dict(row) for row in rows]
 
+    def latest_event_time(self, device_id: str) -> str | None:
+        """Read the newest stored punch time. Does not update the queue."""
+        try:
+            with self._connect() as conn:
+                row = conn.execute(
+                    """
+                    SELECT json_extract(payload, '$.time') AS event_time
+                    FROM events
+                    WHERE json_extract(payload, '$.source_device_id') = ?
+                      AND json_extract(payload, '$.time') IS NOT NULL
+                    ORDER BY event_time DESC
+                    LIMIT 1
+                    """,
+                    (device_id,),
+                ).fetchone()
+        except sqlite3.Error:
+            return None
+        if row is None or not row["event_time"]:
+            return None
+        return str(row["event_time"])
+
     def last_serial(self, device_id: str) -> int | None:
         with self._connect() as conn:
             row = conn.execute("SELECT last_serial FROM device_cursor WHERE device_id = ?", (device_id,)).fetchone()

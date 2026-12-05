@@ -67,9 +67,18 @@ def day_rows(db: Session, day: str) -> dict:
 
 
 def timesheet(db: Session, month: str) -> dict:
+    year, month_number = (int(part) for part in month.split("-", 1))
+    start = f"{year:04d}-{month_number:02d}-01"
+    if month_number == 12:
+        end = f"{year + 1:04d}-01-01"
+    else:
+        end = f"{year:04d}-{month_number + 1:02d}-01"
     events = (
         db.query(AttendanceEvent)
-        .filter(AttendanceEvent.event_date_tashkent.like(f"{month}%"))
+        .filter(
+            AttendanceEvent.event_date_tashkent >= start,
+            AttendanceEvent.event_date_tashkent < end,
+        )
         .order_by(AttendanceEvent.event_time_tashkent, AttendanceEvent.id)
         .all()
     )

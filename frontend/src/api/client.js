@@ -1,6 +1,7 @@
 ﻿const CONFIGURED_API_URL = (import.meta.env.VITE_API_URL || "").trim().replace(/\/+$/, "");
 export { normalizeApiErrorPayload } from "./errorNormalizer.js";
 import { normalizeApiErrorPayload } from "./errorNormalizer.js";
+import { combineAbortSignals, describeFetchAbort } from "./requestAbort.js";
 
 if (!CONFIGURED_API_URL) {
   throw new Error("VITE_API_URL is required. Select the correct Vite mode/environment file.");
@@ -122,42 +123,66 @@ async function refreshAccessToken() {
   return refreshPromise;
 }
 
+const PUBLIC_GET_PATHS = new Set(["/auth/login-users", "/branding"]);
+
+function isPublicGet(method, path) {
+  const pathname = String(path || "").split("?")[0];
+  return method === "GET" && PUBLIC_GET_PATHS.has(pathname);
+}
+
 async function request(path, options = {}, retry = true) {
   await ensureApiBase();
   const tokens = getStoredTokens();
   const headers = { ...options.headers };
+  const method = (options.method || "GET").toUpperCase();
+  const publicGet = isPublicGet(method, path);
 
-  if (!(options.body instanceof FormData)) {
+  const sendsJson = !publicGet
+    && !(options.body instanceof FormData)
+    && (options.body || (method !== "GET" && method !== "HEAD"));
+  if (sendsJson) {
     headers["Content-Type"] = "application/json";
   }
 
-  if (tokens?.access_token) {
+  if (!publicGet && tokens?.access_token) {
     headers.Authorization = `Bearer ${tokens.access_token}`;
   }
 
-  const method = options.method || "GET";
   const url = `${getApiBase()}${path}`;
-  const timedGet = method.toUpperCase() === "GET" && !options.signal;
-  const timeoutController = timedGet ? new AbortController() : null;
+  const explicitTimeout = Number.isFinite(options.timeoutMs);
+  const armTimeout = method === "GET" && (!options.signal || explicitTimeout);
+  const timeoutController = armTimeout ? new AbortController() : null;
   const timeoutId = timeoutController
-    ? setTimeout(() => timeoutController.abort(), options.timeoutMs || 20000)
+    ? setTimeout(() => timeoutController.abort(), explicitTimeout ? options.timeoutMs : 20000)
     : null;
+  const linked = combineAbortSignals([
+    timeoutController ? timeoutController.signal : null,
+    options.signal,
+  ]);
 
+  const fetchOptions = { ...options };
+  delete fetchOptions.timeoutMs;
+  delete fetchOptions.classifyTimeout;
+  delete fetchOptions.headers;
+  delete fetchOptions.signal;
   let response;
   try {
     response = await fetch(url, {
-      ...options,
+      ...fetchOptions,
+      method,
       headers,
-      signal: timeoutController ? timeoutController.signal : options.signal,
+      signal: linked.signal,
     });
   } catch (networkErr) {
-    const cancelled = networkErr?.name === "AbortError" || options.signal?.aborted;
-    const error = new Error(cancelled ? "Request cancelled" : "Network request failed");
-    error.code = cancelled ? "request_cancelled" : "network_error";
-    error.cause = networkErr;
-    throw error;
+    throw describeFetchAbort({
+      error: networkErr,
+      timedOut: Boolean(timeoutController?.signal.aborted),
+      callerAborted: Boolean(options.signal?.aborted),
+      classifyTimeout: options.classifyTimeout === true,
+    });
   } finally {
     if (timeoutId) clearTimeout(timeoutId);
+    linked.dispose();
   }
 
   if (response.status === 401 && retry && tokens?.refresh_token) {
@@ -343,7 +368,11 @@ export const api = {
 
   getMe: () => request("/auth/me"),
   getUsers: () => request("/users"),
-  getLoginUsers: () => request("/auth/login-users"),
+  getLoginUsers: ({ signal, timeoutMs = 20000 } = {}) => request("/auth/login-users", {
+    signal,
+    timeoutMs,
+    classifyTimeout: true,
+  }),
   createUser: (body) =>
     request("/users", { method: "POST", body: JSON.stringify(body) }),
 
@@ -918,6 +947,19 @@ export const api = {
   mesUpdatePart: (id, body) =>
     request(`/mes/parts/${id}`, { method: "PUT", body: JSON.stringify(body) }),
   mesDeletePart: (id) => request(`/mes/parts/${id}`, { method: "DELETE" }),
+
+  bomFolderRoots: () => request("/mes/bom-folder-import/roots"),
+  bomFolderTree: (rootId, path = "") => request(`/mes/bom-folder-import/tree?root_id=${encodeURIComponent(rootId)}&path=${encodeURIComponent(path)}`),
+  bomFolderSearch: (rootId, q) => request(`/mes/bom-folder-import/search?root_id=${encodeURIComponent(rootId)}&q=${encodeURIComponent(q)}`),
+  bomFolderDetails: (rootId, path = "", offset = 0, limit = 40) => request(`/mes/bom-folder-import/details?root_id=${encodeURIComponent(rootId)}&path=${encodeURIComponent(path)}&offset=${offset}&limit=${limit}`),
+  bomFolderTemplates: (q = "", folderName = "") => request(`/mes/bom-folder-import/templates?q=${encodeURIComponent(q)}&folder_name=${encodeURIComponent(folderName)}`),
+  bomFolderCreateProject: (body) => request("/mes/bom-folder-import/projects", { method: "POST", body: JSON.stringify(body) }),
+  bomFolderProjects: () => request("/mes/bom-folder-import/projects"),
+  bomFolderSaveProject: (id, body) => request(`/mes/bom-folder-import/projects/${id}`, { method: "PUT", body: JSON.stringify(body) }),
+  bomFolderPreview: (id) => request(`/mes/bom-folder-import/projects/${id}/preview`, { method: "POST" }),
+  bomFolderImport: (id) => request(`/mes/bom-folder-import/projects/${id}/import`, { method: "POST" }),
+  bomFolderHistory: () => request("/mes/bom-folder-import/history"),
+  bomFolderHistoryItem: (id) => request(`/mes/bom-folder-import/history/${id}`),
 
   mesGetTemplates: (params = {}) => {
     const q = new URLSearchParams();

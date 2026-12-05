@@ -140,6 +140,7 @@ PRODUCTION_PROJECT_TRANSITIONS = {
 MES_PERMISSIONS = [
     "mes_view",
     "mes_edit",
+    "bom_folder_import",
     "mes_delete",
     "mes_routes_design",
     "mes_drawings_upload",

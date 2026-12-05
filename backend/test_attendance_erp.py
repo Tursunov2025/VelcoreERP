@@ -274,5 +274,56 @@ class AttendanceErpTests(unittest.TestCase):
             os.environ.pop("ATTENDANCE_AGENT_TOKEN", None)
 
 
+    def test_unlinked_employee_event_is_stored(self):
+        row, created = remember_event(
+            self.db,
+            {"serialNo": 9, "time": "2026-12-04T08:15:00+05:00", "employeeNoString": "7777"},
+            "entry-201",
+            "192.168.1.201",
+            "entry",
+        )
+        self.db.commit()
+        self.assertTrue(created)
+        self.assertIsNone(row.user_id)
+        self.assertEqual(row.hikvision_employee_no, "7777")
+        self.assertEqual(row.event_date_tashkent, "2026-12-04")
+
+    def test_tashkent_date_boundary_and_attendance_reads(self):
+        remember_event(
+            self.db,
+            {"serialNo": 1, "time": "2026-12-03T18:30:00Z", "employeeNoString": "1001"},
+            "entry-201",
+            "192.168.1.201",
+            "entry",
+        )
+        remember_event(
+            self.db,
+            {"serialNo": 2, "time": "2026-12-03T19:30:00Z", "employeeNoString": "1001"},
+            "exit-202",
+            "192.168.1.202",
+            "exit",
+        )
+        self.db.commit()
+        stored = {row.serial_no: row.event_date_tashkent for row in self.db.query(AttendanceEvent).all()}
+        self.assertEqual(stored[1], "2026-12-03")
+        self.assertEqual(stored[2], "2026-12-04")
+        client = self._client(self.admin)
+        third = client.get("/attendance/events?day=2026-12-03")
+        fourth = client.get("/attendance/events?day=2026-12-04")
+        self.assertEqual(third.status_code, 200)
+        self.assertEqual([row["serial_no"] for row in third.json()["events"]], [1])
+        self.assertEqual([row["serial_no"] for row in fourth.json()["events"]], [2])
+        self.assertEqual(fourth.json()["events"][0]["direction"], "out")
+        sheet = client.get("/attendance/timesheet?month=2026-12")
+        self.assertEqual(sheet.status_code, 200)
+        days = sheet.json()["employees"][0]["days"]
+        self.assertIn("2026-12-03", days)
+        self.assertIn("2026-12-04", days)
+        today = client.get("/attendance/today")
+        self.assertEqual(today.status_code, 200)
+        self.assertEqual(today.json()["timezone"], "Asia/Tashkent")
+        self.assertIn("people", today.json())
+
+
 if __name__ == "__main__":
     unittest.main()
