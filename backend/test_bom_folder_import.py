@@ -14,7 +14,7 @@ from sqlalchemy.pool import StaticPool
 import models  # noqa: F401
 from auth.deps import get_current_user
 from database import Base, get_db
-from models import AuditLog, BomFolderImportSource, MesBomLine, MesProductPart, MesProductTemplate, User, UserPermission
+from models import AuditLog, BomFolderImportSource, MesBomLine, MesProductPart, MesProductTemplate, Role, RolePermission, User, UserPermission
 from routers.bom_folder_import_router import router
 
 
@@ -222,6 +222,14 @@ class BomFolderImportTests(unittest.TestCase):
         allowed = self.client.get("/mes/bom-folder-import/roots")
         self.assertEqual(allowed.status_code, 200)
         self.assertTrue(allowed.json()["roots"][0]["available"])
+        role = Role(role_key="admin", label="Admin")
+        self.db.add(role)
+        self.db.flush()
+        self.db.add(RolePermission(role_id=role.id, permission_key="mes_view", enabled=True))
+        self.db.commit()
+        self.user = self.admin
+        legacy_admin = self.client.get("/mes/bom-folder-import/roots")
+        self.assertEqual(legacy_admin.status_code, 200)
 
 
 if __name__ == "__main__":
