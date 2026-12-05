@@ -231,6 +231,98 @@ class BomFolderImportTests(unittest.TestCase):
         legacy_admin = self.client.get("/mes/bom-folder-import/roots")
         self.assertEqual(legacy_admin.status_code, 200)
 
+    def test_changed_bytes_keep_the_existing_bom_row(self):
+        details = self._details()
+        ready = next(row for row in details if row["detail_name"] == "List 10x20")
+        first_fingerprint = ready["fingerprint"]
+        first_hash = ready["content_sha256"]
+        created = self.client.post("/mes/bom-folder-import/projects", json={"root_id": "fixture"})
+        project_id = created.json()["id"]
+        saved = self.client.put(
+            f"/mes/bom-folder-import/projects/{project_id}",
+            json={"selections": [self._selection(ready, self.template_a.id)]},
+        )
+        self.assertEqual(saved.status_code, 200)
+
+        first = self.client.post(f"/mes/bom-folder-import/projects/{project_id}/import")
+        self.assertEqual(first.status_code, 200, first.text)
+        self.assertEqual(first.json()["imported"], 1)
+        self.assertEqual(self.db.query(MesBomLine).count(), 1)
+
+        again = self.client.post(f"/mes/bom-folder-import/projects/{project_id}/import")
+        self.assertEqual(again.status_code, 200, again.text)
+        self.assertEqual(again.json()["imported"], 0)
+        self.assertEqual(again.json()["duplicates"], 1)
+        self.assertEqual(self.db.query(MesBomLine).count(), 1)
+
+        other = self.client.put(
+            f"/mes/bom-folder-import/projects/{project_id}",
+            json={"selections": [
+                self._selection(ready, self.template_a.id),
+                self._selection(ready, self.template_b.id),
+            ]},
+        )
+        self.assertEqual(other.status_code, 200)
+        second_product = self.client.post(f"/mes/bom-folder-import/projects/{project_id}/import")
+        self.assertEqual(second_product.status_code, 200, second_product.text)
+        self.assertEqual(second_product.json()["imported"], 1)
+        self.assertEqual(second_product.json()["duplicates"], 1)
+        self.assertEqual(self.db.query(MesBomLine).count(), 2)
+        original_lines = {
+            line.template_id: (line.id, line.part_id, float(line.required_quantity))
+            for line in self.db.query(MesBomLine).all()
+        }
+        original_sources = {
+            row.template_id: (row.id, row.fingerprint, row.content_sha256, row.bom_line_id, row.part_id)
+            for row in self.db.query(BomFolderImportSource).all()
+        }
+        self.assertEqual(set(original_lines), {self.template_a.id, self.template_b.id})
+        self.assertNotEqual(original_lines[self.template_a.id][0], original_lines[self.template_b.id][0])
+        self.assertNotEqual(original_lines[self.template_a.id][1], original_lines[self.template_b.id][1])
+        self.assertEqual(original_sources[self.template_a.id][1], original_sources[self.template_b.id][1])
+
+        source = self.root / "S25.Z1+" / "List 10x20 (2ta).m3d"
+        stat = source.stat()
+        original = source.read_bytes()
+        mutated = bytearray(original)
+        mutated[-1] ^= 0xFF
+        self.assertEqual(len(mutated), len(original))
+        source.write_bytes(mutated)
+        os.utime(source, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+
+        refreshed = self._details()
+        changed_detail = next(row for row in refreshed if row["detail_name"] == "List 10x20")
+        self.assertEqual(changed_detail["fingerprint"], first_fingerprint)
+        self.assertNotEqual(changed_detail["content_sha256"], first_hash)
+
+        preview = self.client.post(f"/mes/bom-folder-import/projects/{project_id}/preview")
+        self.assertEqual(preview.status_code, 200, preview.text)
+        self.assertEqual(preview.json()["changed"], 2)
+        self.assertEqual(preview.json()["ready"], 0)
+        self.assertTrue(all(row["status"] == "changed" for row in preview.json()["rows"]))
+
+        imported = self.client.post(f"/mes/bom-folder-import/projects/{project_id}/import")
+        self.assertEqual(imported.status_code, 200, imported.text)
+        self.assertEqual(imported.json()["imported"], 0)
+        self.assertEqual(imported.json()["changed"], 2)
+        self.assertEqual(self.db.query(MesBomLine).count(), 2)
+        self.assertEqual(self.db.query(MesProductPart).count(), 2)
+        for line in self.db.query(MesBomLine).all():
+            self.assertEqual(original_lines[line.template_id], (line.id, line.part_id, float(line.required_quantity)))
+        for row in self.db.query(BomFolderImportSource).all():
+            self.assertEqual(
+                original_sources[row.template_id],
+                (row.id, row.fingerprint, row.content_sha256, row.bom_line_id, row.part_id),
+            )
+
+    def _details(self):
+        response = self.client.get(
+            "/mes/bom-folder-import/details",
+            params={"root_id": "fixture", "path": "S25.Z1+", "limit": 50},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()["details"]
+
 
 if __name__ == "__main__":
     unittest.main()

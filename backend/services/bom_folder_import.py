@@ -190,7 +190,10 @@ def folder_details(root_id: str, relative: str, offset: int = 0, limit: int = 40
     if not current.is_dir():
         raise BomFolderImportError("Folder was not found", 404)
     manifest = _cached_scan(root_id, current)
-    details = [_public_detail(item, relative) for item in readable_details(manifest)]
+    details = [
+        _public_detail(_refresh_hashes(current, item), relative)
+        for item in readable_details(manifest)
+    ]
     details.sort(key=lambda item: (item["detail_name"].casefold(), item["fingerprint"]))
     start = max(0, offset)
     page = details[start:start + max(1, min(limit, 200))]
@@ -354,24 +357,24 @@ def blocking_reason(detail: dict) -> str | None:
     return hit[0] if hit else None
 
 
-def detail_fingerprint(folder: str, detail: dict) -> str:
-    files = sorted(
-        detail.get("source_files") or [],
-        key=lambda item: (item.get("relative_path") or "").casefold(),
-    )
-    body = "\n".join(
-        f"{item.get('relative_path')}|{item.get('sha256')}" for item in files
-    )
-    raw = f"{folder}\n{detail.get('detail_key')}\n{body}"
+def detail_fingerprint(folder: str, detail_key: str, primary_relative_path: str) -> str:
+    """Stable source identity. File bytes are not part of it."""
+    folder_text = (folder or "").replace("\\", "/").strip("/")
+    key_text = detail_key or ""
+    path_text = (primary_relative_path or "").replace("\\", "/")
+    raw = f"{folder_text}\n{key_text}\n{path_text}"
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
 def content_sha256(detail: dict) -> str:
-    files = sorted(
-        detail.get("source_files") or [],
-        key=lambda item: (item.get("relative_path") or "").casefold(),
+    """Hash of the related source files. This changes when their bytes change."""
+    files = []
+    for key in ("source_files", "attachments"):
+        files.extend(detail.get(key) or [])
+    files = sorted(files, key=lambda item: (item.get("relative_path") or "").casefold())
+    raw = "\n".join(
+        f"{item.get('relative_path')}|{item.get('sha256')}" for item in files
     )
-    raw = "\n".join(f"{item.get('sha256')}" for item in files)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
@@ -388,7 +391,12 @@ def _plan(db: Session, project: BomFolderImportProject, *, write: bool) -> dict:
             raise BomFolderImportError(
                 f"Detail was not found in {folder}: {selection.get('detail_name') or selection.get('detail_key')}"
             )
-        fingerprint = detail_fingerprint(folder, detail)
+        detail = _refresh_hashes(current, detail)
+        fingerprint = detail_fingerprint(
+            folder,
+            selection["detail_key"],
+            selection["primary_relative_path"],
+        )
         reason = blocking_reason(detail)
         template_id = int(selection["template_id"])
         template = (
@@ -657,7 +665,11 @@ def _public_detail(detail: dict, folder: str) -> dict:
             for item in detail.get("attachments") or []
         ],
         "kompas_present": bool(detail.get("kompas")),
-        "fingerprint": detail_fingerprint(folder, detail),
+        "fingerprint": detail_fingerprint(
+            folder,
+            detail.get("detail_key") or "",
+            primary.get("relative_path") or "",
+        ),
         "content_sha256": content_sha256(detail),
         "folder_path": folder.replace("\\", "/").strip("/"),
     }
@@ -738,24 +750,63 @@ def _cached_scan(root_id: str, folder: Path) -> dict:
 
 
 def _stamp(folder: Path) -> str:
+    """Content stamp. Same size and the same mtime second still miss the cache."""
+    digest = hashlib.sha256()
     count = 0
-    size = 0
-    newest = 0
     for dirpath, dirnames, filenames in os.walk(folder, followlinks=False):
         current = Path(dirpath)
         dirnames[:] = [name for name in dirnames if not (current / name).is_symlink()]
-        for name in filenames:
+        for name in sorted(filenames, key=str.casefold):
             path = current / name
             if path.is_symlink():
                 continue
+            relative = path.relative_to(folder).as_posix()
+            digest.update(relative.encode("utf-8"))
+            digest.update(b"\0")
             try:
-                stat = path.stat()
+                digest.update(_file_sha256(path).encode("ascii"))
             except OSError:
-                continue
+                digest.update(b"unreadable")
+            digest.update(b"\n")
             count += 1
-            size += stat.st_size
-            newest = max(newest, int(stat.st_mtime))
-    return f"{count}:{size}:{newest}"
+    digest.update(str(count).encode("ascii"))
+    return digest.hexdigest()
+
+
+def _refresh_hashes(scan_root: Path, detail: dict) -> dict:
+    """Replace cached file hashes with the bytes currently on disk."""
+    refreshed = {**detail}
+    for key in ("source_files", "attachments"):
+        refreshed[key] = [_refresh_file(scan_root, item) for item in detail.get(key) or []]
+    return refreshed
+
+
+def _refresh_file(scan_root: Path, item: dict) -> dict:
+    relative = (item.get("relative_path") or "").replace("\\", "/").strip("/")
+    if not relative or ".." in Path(relative).parts:
+        return {**item, "sha256": None}
+    path = scan_root.joinpath(*relative.split("/"))
+    try:
+        path.relative_to(scan_root)
+    except ValueError:
+        return {**item, "sha256": None}
+    if path.is_symlink() or not path.is_file():
+        return {**item, "sha256": None}
+    try:
+        return {**item, "sha256": _file_sha256(path)}
+    except OSError:
+        return {**item, "sha256": None}
+
+
+def _file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        while True:
+            chunk = handle.read(1024 * 1024)
+            if not chunk:
+                break
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def _cache_path(root_id: str, folder: Path) -> Path:
