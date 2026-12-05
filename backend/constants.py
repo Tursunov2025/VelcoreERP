@@ -56,6 +56,7 @@ LLP_PERMISSIONS = [
 MATERIALS_PERMISSIONS = [
     "materials_view",
     "materials_edit",
+    "materials_inventory_approve",
 ]
 
 EXPORT_PERMISSIONS = [
@@ -239,6 +240,7 @@ DEFAULT_OPERATOR_PERMISSIONS = {
     "mes_terminal_dispatch": False,
     "materials_view": False,
     "materials_edit": False,
+    "materials_inventory_approve": False,
     "export_view": False,
     "export_manage": False,
     "platform_admin_view": False,

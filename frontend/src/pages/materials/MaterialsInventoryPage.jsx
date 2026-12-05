@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { api } from "../../api/client";
 import ErrorAlert from "../../components/ui/ErrorAlert";
 import LoadingSpinner from "../../components/ui/LoadingSpinner";
@@ -9,13 +9,15 @@ import { useAuth } from "../../context/AuthContext";
 import { useLocale } from "../../context/LocaleContext";
 import { inventoryErrorMessage } from "./inventoryCount";
 
-const STATUSES = ["", "DRAFT", "COUNTING", "REVIEW", "CANCELLED"];
+const STATUSES = ["", "DRAFT", "COUNTING", "REVIEW", "RECOUNT", "APPROVED", "CANCELLED"];
 
 function StatusBadge({ status, t }) {
   const tone = {
     DRAFT: "bg-slate-100 text-slate-700",
     COUNTING: "bg-amber-100 text-amber-800",
     REVIEW: "bg-sky-100 text-sky-800",
+    RECOUNT: "bg-violet-100 text-violet-800",
+    APPROVED: "bg-emerald-100 text-emerald-800",
     CANCELLED: "bg-rose-100 text-rose-700",
   }[status] || "bg-slate-100 text-slate-700";
   return (
@@ -25,16 +27,26 @@ function StatusBadge({ status, t }) {
   );
 }
 
+function shownMoney(value, formatNumber) {
+  return value == null ? "—" : formatNumber(value);
+}
+
 export default function MaterialsInventoryPage() {
+  const navigate = useNavigate();
   const { hasPermission, isAdmin } = useAuth();
   const { t, formatDateTime, formatNumber } = useLocale();
   const canView = isAdmin || hasPermission("materials_view");
   const canEdit = isAdmin || hasPermission("materials_edit");
   const [rows, setRows] = useState([]);
+  const [dashboard, setDashboard] = useState(null);
   const [status, setStatus] = useState("");
   const [query, setQuery] = useState("");
   const [warehouseName, setWarehouseName] = useState("Xom ashyo ombori");
   const [notes, setNotes] = useState("");
+  const [blindCount, setBlindCount] = useState(false);
+  const [responsible, setResponsible] = useState("");
+  const [counters, setCounters] = useState("");
+  const [zones, setZones] = useState("");
   const [formError, setFormError] = useState("");
   const [confirmCreate, setConfirmCreate] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -46,8 +58,12 @@ export default function MaterialsInventoryPage() {
     if (!canView) return;
     setError("");
     try {
-      const data = await api.materialInventories({ status, q: query.trim(), limit: 200 });
+      const [data, board] = await Promise.all([
+        api.materialInventories({ status, q: query.trim(), limit: 200 }),
+        api.materialInventoryDashboard(),
+      ]);
       setRows(data.inventories || []);
+      setDashboard(board);
     } catch (e) {
       setError(inventoryErrorMessage(e, t));
     } finally {
@@ -70,7 +86,18 @@ export default function MaterialsInventoryPage() {
     setBusy(true);
     setFormError("");
     try {
-      await api.materialInventoryCreate({ warehouse_name: warehouse, notes: notes.trim() });
+      const zoneRows = zones.split(",").map((part) => {
+        const [code, username] = part.split("=").map((item) => (item || "").trim());
+        return code ? { zone_code: code, zone_name: code, assigned_username: username || "" } : null;
+      }).filter(Boolean);
+      await api.materialInventoryCreate({
+        warehouse_name: warehouse,
+        notes: notes.trim(),
+        blind_count: blindCount,
+        responsible_username: responsible.trim(),
+        counters: counters.split(",").map((item) => item.trim()).filter(Boolean),
+        zones: zoneRows,
+      });
       setNotes("");
       setConfirmCreate(false);
       setToast(t("materials.inventory.created"));
@@ -92,6 +119,16 @@ export default function MaterialsInventoryPage() {
         ← {t("materials.title")}
       </Link>
       <PageHeader title={t("materials.inventory.title")} subtitle={t("materials.inventory.subtitle")} />
+      {dashboard ? (
+        <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <Stat label={t("materials.inventory.documents")} value={formatNumber(dashboard.documents || 0)} />
+          <Stat label={t("materials.inventory.inProgress")} value={formatNumber(dashboard.in_progress || 0)} />
+          <Stat label={t("materials.inventory.inReview")} value={formatNumber(dashboard.in_review || 0)} />
+          <Stat label={t("materials.inventory.approvedCount")} value={formatNumber(dashboard.approved || 0)} />
+          <Stat label={t("materials.inventory.shortageValue")} value={shownMoney(dashboard.shortage_value, formatNumber)} />
+          <Stat label={t("materials.inventory.surplusValue")} value={shownMoney(dashboard.surplus_value, formatNumber)} />
+        </div>
+      ) : null}
       {loading ? <LoadingSpinner /> : null}
       <ErrorAlert message={error} onRetry={load} />
 
@@ -119,6 +156,23 @@ export default function MaterialsInventoryPage() {
               maxLength={120}
               disabled={busy}
             />
+          </label>
+          <label className="flex min-h-[44px] items-center gap-2 text-sm font-semibold">
+            <input type="checkbox" checked={blindCount} onChange={(event) => setBlindCount(event.target.checked)} disabled={busy} />
+            {t("materials.inventory.blind")}
+          </label>
+          <p className="text-sm text-[var(--brand-muted)]">{t("materials.inventory.blindHint")}</p>
+          <label className="block text-sm font-semibold">
+            {t("materials.inventory.responsible")}
+            <input value={responsible} onChange={(event) => setResponsible(event.target.value)} className="mt-1 min-h-[48px] w-full rounded-xl border px-3" disabled={busy} />
+          </label>
+          <label className="block text-sm font-semibold">
+            {t("materials.inventory.counters")}
+            <input value={counters} onChange={(event) => setCounters(event.target.value)} placeholder={t("materials.inventory.countersHint")} className="mt-1 min-h-[48px] w-full rounded-xl border px-3" disabled={busy} />
+          </label>
+          <label className="block text-sm font-semibold">
+            {t("materials.inventory.zones")}
+            <input value={zones} onChange={(event) => setZones(event.target.value)} placeholder={t("materials.inventory.zonesHint")} className="mt-1 min-h-[48px] w-full rounded-xl border px-3" disabled={busy} />
           </label>
           <label className="block text-sm font-semibold">
             {t("common.notes")}
@@ -187,18 +241,16 @@ export default function MaterialsInventoryPage() {
           </thead>
           <tbody>
             {rows.map((row) => (
-              <tr key={row.id} className="border-b last:border-0">
-                <td className="px-3 py-3 font-bold">
-                  <Link className="text-[var(--brand-primary)]" to={`/materials/inventories/${row.id}`}>{row.document_number}</Link>
-                </td>
+              <tr key={row.id} className="cursor-pointer border-b last:border-0 hover:bg-slate-50" onClick={() => navigate(`/materials/inventories/${row.id}`)}>
+                <td className="px-3 py-3 font-bold text-[var(--brand-primary)]">{row.document_number}</td>
                 <td className="px-3 py-3">{row.warehouse_name}</td>
                 <td className="px-3 py-3">{row.created_at ? formatDateTime(row.created_at) : ""}</td>
                 <td className="px-3 py-3">{row.created_by}</td>
                 <td className="px-3 py-3">{formatNumber(row.summary?.material_count || 0)}</td>
                 <td className="px-3 py-3">{formatNumber(row.summary?.counted_count || 0)}</td>
                 <td className="px-3 py-3">{formatNumber(row.summary?.remaining_count || 0)}</td>
-                <td className="px-3 py-3 text-rose-700">{formatNumber(row.summary?.shortage_value || 0)}</td>
-                <td className="px-3 py-3 text-emerald-700">{formatNumber(row.summary?.surplus_value || 0)}</td>
+                <td className="px-3 py-3 text-rose-700">{shownMoney(row.summary?.shortage_value, formatNumber)}</td>
+                <td className="px-3 py-3 text-emerald-700">{shownMoney(row.summary?.surplus_value, formatNumber)}</td>
                 <td className="px-3 py-3"><StatusBadge status={row.status} t={t} /></td>
               </tr>
             ))}
@@ -243,6 +295,10 @@ export default function MaterialsInventoryPage() {
       <Toast message={toast} type={toast === t("materials.inventory.created") ? "success" : "error"} onClose={() => setToast("")} />
     </div>
   );
+}
+
+function Stat({ label, value }) {
+  return <div className="rounded-2xl border bg-[var(--brand-card)] p-3 text-center"><p className="text-lg font-black">{value}</p><p className="text-xs text-[var(--brand-muted)]">{label}</p></div>;
 }
 
 export { StatusBadge };

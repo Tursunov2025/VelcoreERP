@@ -1,8 +1,13 @@
 export const INVENTORY_REASONS = [
+  "SHORTAGE",
+  "SURPLUS",
+  "WRONG_LOCATION",
+  "DAMAGED",
+  "MEASUREMENT_ERROR",
+  "LOT_ERROR",
   "MISSING_ISSUE",
   "CUTTING_SCRAP",
   "LOSS",
-  "MEASUREMENT_ERROR",
   "RECEIPT_VARIANCE",
   "OTHER",
 ];
@@ -26,6 +31,23 @@ export function profileRowMeters(row) {
   const pieces = Number(row.piece_count);
   if (!(length > 0) || !Number.isInteger(pieces) || pieces < 1) return null;
   return roundQuantity(length * pieces);
+}
+
+export function pieceTotal(rows) {
+  let total = 0;
+  const seen = new Set();
+  for (const row of rows || []) {
+    const length = Number(row.length_m);
+    if (!(length > 0)) return null;
+    const pieceId = String(row.piece_id || "").trim();
+    if (pieceId) {
+      if (seen.has(pieceId)) return null;
+      seen.add(pieceId);
+    }
+    if (row.found === false) continue;
+    total += length;
+  }
+  return roundQuantity(total);
 }
 
 export function profileTotal(rows) {

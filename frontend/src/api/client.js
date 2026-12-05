@@ -1627,6 +1627,18 @@ export const api = {
   materialInventoryCountLine: (id, lineId, body) => request(`/materials/inventories/${id}/lines/${lineId}`, { method: "PUT", body: JSON.stringify(body) }),
   materialInventorySubmit: (id) => request(`/materials/inventories/${id}/submit`, { method: "POST" }),
   materialInventoryCancel: (id) => request(`/materials/inventories/${id}/cancel`, { method: "POST" }),
+  materialInventoryDashboard: () => request("/materials/inventories/dashboard"),
+  materialInventoryMeta: () => request("/materials/inventories/meta"),
+  materialInventoryScan: (id, code) => request(`/materials/inventories/${id}/scan`, { method: "POST", body: JSON.stringify({ code }) }),
+  materialInventoryApprove: (id) => request(`/materials/inventories/${id}/approve`, { method: "POST" }),
+  materialInventoryRecount: (id, body) => request(`/materials/inventories/${id}/recount`, { method: "POST", body: JSON.stringify(body) }),
+  materialInventoryEvidence: (id, lineId, file, extra = {}) => {
+    const data = new FormData();
+    data.append("file", file);
+    data.append("damaged", extra.damaged ? "true" : "false");
+    data.append("notes", extra.notes || "");
+    return request(`/materials/inventories/${id}/lines/${lineId}/evidence`, { method: "POST", body: data });
+  },
   materialsCreateAdjustment: (body) =>
     request("/materials/adjustments", { method: "POST", body: JSON.stringify(body) }),
   materialsMovements: (limit = 200) => request(`/materials/movements?limit=${limit}`),

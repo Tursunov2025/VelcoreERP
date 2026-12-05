@@ -645,6 +645,7 @@ class Material(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     code = Column(String, unique=True, index=True, nullable=True)
+    barcode = Column(String(120), nullable=True, index=True)
     name = Column(String, unique=True, nullable=False)
     unit = Column(String, default="dona")
     category_id = Column(Integer, ForeignKey("material_categories.id"), nullable=True, index=True)
