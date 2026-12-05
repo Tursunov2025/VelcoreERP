@@ -113,6 +113,7 @@ from routers import (
 from routers.auth_router import login as jwt_login
 from routers.detail_route_router import router as detail_route_router
 from routers.materials_router import router as materials_router
+from routers.material_inventory_router import router as material_inventory_router
 from routers.uploads_router import UPLOAD_DIR as _UPLOAD_DIR
 from routers.display_center_router import router as display_center_router
 from routers.enterprise_users_router import router as enterprise_users_router
@@ -427,6 +428,7 @@ app.include_router(users_router.router)
 app.include_router(orders_router.router)
 app.include_router(warehouse_router.router)
 app.include_router(materials_router)
+app.include_router(material_inventory_router)
 app.include_router(production_router.router)
 app.include_router(production_projects_router.router)
 app.include_router(detail_route_router)

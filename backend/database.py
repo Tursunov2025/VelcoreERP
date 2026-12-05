@@ -1,4 +1,4 @@
-import logging
+﻿import logging
 
 import os
 
@@ -222,6 +222,7 @@ def run_migrations():
 
     from migrations.production_projects import upgrade as upgrade_production_projects
     from migrations.material_master import upgrade as upgrade_material_master
+    from migrations.material_inventory_count import upgrade as upgrade_material_inventory_count
     from migrations.finance_professional import upgrade as upgrade_finance_professional
     from migrations.transport_task_origin_coordinates import upgrade as upgrade_transport_task_origin_coordinates
     from migrations.gps_vehicle_stops import upgrade as upgrade_gps_vehicle_stops
@@ -239,6 +240,7 @@ def run_migrations():
 
     upgrade_production_projects(engine)
     upgrade_material_master(engine)
+    upgrade_material_inventory_count(engine)
     upgrade_finance_professional(engine)
     upgrade_transport_task_origin_coordinates(engine)
     upgrade_gps_vehicle_stops(engine)
@@ -963,5 +965,3 @@ def run_migrations():
         except Exception:
 
             pass
-
-
