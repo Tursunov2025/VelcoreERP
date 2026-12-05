@@ -1613,6 +1613,20 @@ export const api = {
   materialJobRequirements: (jobId) => request(`/materials/cutting/jobs/${jobId}/requirements`),
   materialCreateIssueFromRequirement: (body) => request("/materials/cutting/issues", { method: "POST", body: JSON.stringify(body) }),
   materialsAdjustments: (limit = 100) => request(`/materials/adjustments?limit=${limit}`),
+  materialInventories: (params = {}) => {
+    const query = new URLSearchParams();
+    if (params.status) query.set("status", params.status);
+    if (params.q) query.set("q", params.q);
+    if (params.limit) query.set("limit", String(params.limit));
+    const text = query.toString();
+    return request(`/materials/inventories${text ? `?${text}` : ""}`);
+  },
+  materialInventory: (id) => request(`/materials/inventories/${id}`),
+  materialInventoryCreate: (body) => request("/materials/inventories", { method: "POST", body: JSON.stringify(body) }),
+  materialInventoryStart: (id) => request(`/materials/inventories/${id}/start`, { method: "POST" }),
+  materialInventoryCountLine: (id, lineId, body) => request(`/materials/inventories/${id}/lines/${lineId}`, { method: "PUT", body: JSON.stringify(body) }),
+  materialInventorySubmit: (id) => request(`/materials/inventories/${id}/submit`, { method: "POST" }),
+  materialInventoryCancel: (id) => request(`/materials/inventories/${id}/cancel`, { method: "POST" }),
   materialsCreateAdjustment: (body) =>
     request("/materials/adjustments", { method: "POST", body: JSON.stringify(body) }),
   materialsMovements: (limit = 200) => request(`/materials/movements?limit=${limit}`),

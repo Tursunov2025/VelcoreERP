@@ -24,6 +24,8 @@ class MaterialInventory(Base):
     started_at = Column(DateTime, nullable=True)
     submitted_by = Column(String(100), nullable=True)
     submitted_at = Column(DateTime, nullable=True)
+    cancelled_by = Column(String(100), nullable=True)
+    cancelled_at = Column(DateTime, nullable=True)
     version = Column(Integer, nullable=False, default=1)
 
     lines = relationship(

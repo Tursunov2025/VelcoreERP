@@ -76,6 +76,8 @@ import MaterialsItemsPage from "./pages/materials/MaterialsItemsPage";
 import MaterialsReceiptsPage from "./pages/materials/MaterialsReceiptsPage";
 import MaterialsIssuesPage from "./pages/materials/MaterialsIssuesPage";
 import MaterialsAdjustmentsPage from "./pages/materials/MaterialsAdjustmentsPage";
+import MaterialsInventoryPage from "./pages/materials/MaterialsInventoryPage";
+import MaterialsInventoryDetailPage from "./pages/materials/MaterialsInventoryDetailPage";
 import MaterialsMovementsPage from "./pages/materials/MaterialsMovementsPage";
 import MaterialPartBomPage from "./pages/materials/MaterialPartBomPage";
 import AttendancePage from "./pages/attendance/AttendancePage";
@@ -284,6 +286,8 @@ function AppRoutes() {
             <Route path="materials/receipts" element={<MaterialsReceiptsPage />} />
             <Route path="materials/issues" element={<MaterialsIssuesPage />} />
             <Route path="materials/adjustments" element={<MaterialsAdjustmentsPage />} />
+            <Route path="materials/inventories" element={<MaterialsInventoryPage />} />
+            <Route path="materials/inventories/:inventoryId" element={<MaterialsInventoryDetailPage />} />
             <Route path="materials/movements" element={<MaterialsMovementsPage />} />
             <Route path="materials/shortages" element={<MaterialsShortagesPage />} />
             <Route path="materials/part-bom" element={<MaterialPartBomPage />} />

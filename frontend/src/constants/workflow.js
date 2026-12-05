@@ -230,6 +230,7 @@ export const NAV_SECTIONS = [
       { path: "/warehouse", iconKey: "warehouse", permission: "warehouse" },
       { path: "/mes/finished-warehouse", iconKey: "finishedProductWarehouse", permission: "mes_terminal_warehouse" },
       { path: "/materials", iconKey: "materials", permission: "materials_view" },
+      { path: "/materials/inventories", iconKey: "materialInventory", permission: "materials_view" },
       { path: "/materials/forecast", iconKey: "forecast", permission: "materials_view" },
       { path: "/mes/terminal/warehouse", iconKey: "warehouseTerminal", permission: "mes_terminal_warehouse" },
     ],

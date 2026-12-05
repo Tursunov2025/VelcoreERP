@@ -1,7 +1,7 @@
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 
 from auth.deps import get_current_user
@@ -31,17 +31,31 @@ class InventoryCreate(BaseModel):
 
 
 class ProfileCountRow(BaseModel):
-    length_m: float = Field(..., gt=0)
-    piece_count: int = Field(..., ge=1)
+    length_m: float
+    piece_count: int
     warehouse_name: str = Field(default="", max_length=120)
     location_code: str = Field(default="", max_length=120)
     lot_number: str = Field(default="", max_length=120)
     notes: str = Field(default="", max_length=500)
 
+    @field_validator("length_m")
+    @classmethod
+    def _positive_length(cls, value: float) -> float:
+        if value <= 0:
+            raise ValueError("Profil uzunligi musbat bo'lishi kerak")
+        return value
+
+    @field_validator("piece_count")
+    @classmethod
+    def _positive_pieces(cls, value: int) -> int:
+        if value < 1:
+            raise ValueError("Profil dona soni musbat bo'lishi kerak")
+        return value
+
 
 class InventoryLineCount(BaseModel):
     expected_version: int = Field(..., ge=1)
-    counted_quantity: Optional[float] = Field(default=None, ge=0)
+    counted_quantity: Optional[float] = None
     counted_profile_lots: Optional[list[ProfileCountRow]] = None
     reason_code: str = Field(default="", max_length=80)
     notes: str = Field(default="", max_length=4000)
@@ -69,12 +83,13 @@ def _raise_inventory_error(exc: MaterialInventoryError) -> HTTPException:
 @router.get("")
 def get_inventories(
     status: str = "",
+    q: str = "",
     limit: int = 100,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
     _require_view(db, user)
-    return {"inventories": list_inventories(db, status=status, limit=limit)}
+    return {"inventories": list_inventories(db, status=status, q=q, limit=limit)}
 
 
 @router.post("", status_code=201)

@@ -10,7 +10,7 @@ from datetime import datetime
 import json
 import secrets
 
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, joinedload
 
 from models import Material, MaterialStockLengthLot, MaterialStockPiece, MaterialStockMovement
@@ -110,10 +110,15 @@ def _line_payload(line: MaterialInventoryLine) -> dict:
     delta = None if counted is None else round(counted - system, 6)
     shortage = max(0.0, -delta) if delta is not None else 0.0
     surplus = max(0.0, delta) if delta is not None else 0.0
+    difference_value = None if delta is None else round(delta * float(line.unit_cost or 0), 2)
     try:
         profile_snapshot = json.loads(line.snapshot_profile_lots_json or "[]")
     except (TypeError, ValueError):
         profile_snapshot = []
+    try:
+        piece_snapshot = json.loads(line.snapshot_profile_pieces_json or "[]")
+    except (TypeError, ValueError):
+        piece_snapshot = []
     try:
         counted_profile = json.loads(line.counted_profile_lots_json or "[]")
     except (TypeError, ValueError):
@@ -134,12 +139,14 @@ def _line_payload(line: MaterialInventoryLine) -> dict:
         "unit_cost": float(line.unit_cost or 0),
         "shortage_value": round(shortage * float(line.unit_cost or 0), 2),
         "surplus_value": round(surplus * float(line.unit_cost or 0), 2),
+        "difference_value": difference_value,
         "reason_code": line.reason_code or "",
         "notes": line.notes or "",
         "version": int(line.version or 1),
         "counted_by": line.counted_by,
         "counted_at": line.counted_at,
         "profile_lot_snapshot": profile_snapshot,
+        "profile_piece_snapshot": piece_snapshot,
         "counted_profile_lots": counted_profile,
         "created_at": line.created_at,
         "updated_at": line.updated_at,
@@ -185,6 +192,8 @@ def _inventory_payload(row: MaterialInventory, *, include_lines: bool = False) -
         "started_at": row.started_at,
         "submitted_by": row.submitted_by,
         "submitted_at": row.submitted_at,
+        "cancelled_by": row.cancelled_by,
+        "cancelled_at": row.cancelled_at,
         "version": int(row.version or 1),
         "summary": _summary(lines),
     }
@@ -257,11 +266,21 @@ def get_inventory(db: Session, inventory_id: int) -> dict | None:
     return _inventory_payload(row, include_lines=True) if row else None
 
 
-def list_inventories(db: Session, *, status: str = "", limit: int = 100) -> list[dict]:
+def list_inventories(db: Session, *, status: str = "", q: str = "", limit: int = 100) -> list[dict]:
     limit = max(1, min(int(limit or 100), 300))
     query = db.query(MaterialInventory).options(joinedload(MaterialInventory.lines))
     if status:
         query = query.filter(MaterialInventory.status == status.strip().upper())
+    needle = (q or "").strip()
+    if needle:
+        like = f"%{needle}%"
+        query = query.filter(
+            or_(
+                MaterialInventory.document_number.ilike(like),
+                MaterialInventory.warehouse_name.ilike(like),
+                MaterialInventory.created_by.ilike(like),
+            )
+        )
     rows = query.order_by(MaterialInventory.created_at.desc(), MaterialInventory.id.desc()).limit(limit).all()
     return [_inventory_payload(row) for row in rows]
 
@@ -420,7 +439,10 @@ def cancel_inventory(db: Session, inventory_id: int, username: str) -> dict:
         _error("inventory_not_found", "Inventarizatsiya hujjati topilmadi", 404)
     if row.status not in {"DRAFT", "COUNTING"}:
         _error("inventory_state_conflict", "Tekshiruvga yuborilgan hujjatni bu amal bilan bekor qilib bo'lmaydi", 409)
+    now = datetime.utcnow()
     row.status = "CANCELLED"
+    row.cancelled_by = username
+    row.cancelled_at = now
     row.notes = ((row.notes or "") + f"\nBekor qildi: {username}").strip()
     row.version = int(row.version or 1) + 1
     db.flush()

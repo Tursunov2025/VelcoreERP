@@ -61,6 +61,7 @@ export default function MaterialsHubPage() {
     { to: "/materials/consumption-rules", title: t("materials.hubConsumptionRules"), desc: t("materials.hubConsumptionRulesDesc"), emoji: "⚙️" },
     { to: "/materials/shortages", title: t("materials.hubShortages"), desc: t("materials.hubShortagesDesc"), emoji: "⚠️" },
     { to: "/materials/part-bom", title: t("materials.hubPartBom"), desc: t("materials.hubPartBomDesc"), emoji: "🔩" },
+    { to: "/materials/inventories", title: t("materials.inventory.hubTitle"), desc: t("materials.inventory.hubDesc"), emoji: "🧮" },
     { to: "/materials/items", title: t("materials.hubItems"), desc: t("materials.hubItemsDesc"), emoji: "📋" },
     { to: "/materials/categories", title: t("materials.hubCategories"), desc: t("materials.hubCategoriesDesc"), emoji: "🗂️" },
     ...(canEdit
