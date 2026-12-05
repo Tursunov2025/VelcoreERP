@@ -58,6 +58,7 @@ from routers import (
     attendance_router,
     auth_router,
     branding_router,
+    bom_folder_import_router,
     chat_router,
     crm_router,
     currency_router,
@@ -453,6 +454,7 @@ app.include_router(branding_router.router)
 app.include_router(logistics_router.router)
 app.include_router(llp_router.router)
 app.include_router(mes_router.router)
+app.include_router(bom_folder_import_router.router)
 app.include_router(mes_brigades_router.router)
 app.include_router(mes_jobs_router.router)
 app.include_router(mes_lazer_terminal_router.router)

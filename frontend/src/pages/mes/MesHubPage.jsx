@@ -227,6 +227,16 @@ export default function MesHubPage() {
             : []),
         ]
       : []),
+    ...(hasPermission("bom_folder_import")
+      ? [
+          {
+            to: "/mes/bom-folder-import",
+            title: "Papkadan BOM import",
+            desc: "Konstruktor papkasini oching, detallarni belgilang va bitta tugma bilan BOM'ga yozing",
+            emoji: "📂",
+          },
+        ]
+      : []),
   ];
 
   return (

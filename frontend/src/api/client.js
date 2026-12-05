@@ -948,6 +948,19 @@ export const api = {
     request(`/mes/parts/${id}`, { method: "PUT", body: JSON.stringify(body) }),
   mesDeletePart: (id) => request(`/mes/parts/${id}`, { method: "DELETE" }),
 
+  bomFolderRoots: () => request("/mes/bom-folder-import/roots"),
+  bomFolderTree: (rootId, path = "") => request(`/mes/bom-folder-import/tree?root_id=${encodeURIComponent(rootId)}&path=${encodeURIComponent(path)}`),
+  bomFolderSearch: (rootId, q) => request(`/mes/bom-folder-import/search?root_id=${encodeURIComponent(rootId)}&q=${encodeURIComponent(q)}`),
+  bomFolderDetails: (rootId, path = "", offset = 0, limit = 40) => request(`/mes/bom-folder-import/details?root_id=${encodeURIComponent(rootId)}&path=${encodeURIComponent(path)}&offset=${offset}&limit=${limit}`),
+  bomFolderTemplates: (q = "", folderName = "") => request(`/mes/bom-folder-import/templates?q=${encodeURIComponent(q)}&folder_name=${encodeURIComponent(folderName)}`),
+  bomFolderCreateProject: (body) => request("/mes/bom-folder-import/projects", { method: "POST", body: JSON.stringify(body) }),
+  bomFolderProjects: () => request("/mes/bom-folder-import/projects"),
+  bomFolderSaveProject: (id, body) => request(`/mes/bom-folder-import/projects/${id}`, { method: "PUT", body: JSON.stringify(body) }),
+  bomFolderPreview: (id) => request(`/mes/bom-folder-import/projects/${id}/preview`, { method: "POST" }),
+  bomFolderImport: (id) => request(`/mes/bom-folder-import/projects/${id}/import`, { method: "POST" }),
+  bomFolderHistory: () => request("/mes/bom-folder-import/history"),
+  bomFolderHistoryItem: (id) => request(`/mes/bom-folder-import/history/${id}`),
+
   mesGetTemplates: (params = {}) => {
     const q = new URLSearchParams();
     Object.entries(params).forEach(([k, v]) => {

@@ -731,6 +731,14 @@ export default function MesTemplatesPage() {
         <Link to="/mes" className="text-sm text-[var(--brand-primary)] hover:underline">
           ← {t("mes.backHub")}
         </Link>
+        {hasPermission("bom_folder_import") && (
+          <Link
+            to="/mes/bom-folder-import"
+            className="rounded-xl border px-4 py-2 text-sm font-bold"
+          >
+            Papkadan BOM import
+          </Link>
+        )}
         {canEdit && (
           <Link
             to="/mes/templates/new"
