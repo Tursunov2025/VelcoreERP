@@ -271,6 +271,7 @@ def serialize_material(mat: Material) -> dict:
     return {
         "id": mat.id,
         "code": mat.code or "",
+        "barcode": (mat.barcode or "").strip(),
         "name": mat.name,
         "unit": mat.unit or "dona",
         "base_unit": mat.unit or "dona",
