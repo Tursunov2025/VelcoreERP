@@ -27,7 +27,7 @@ from hr.models import (
     HrPendingSighting,
     HrPosition,
 )
-from hr.roster import load_roster, parse_roster_markdown
+from hr.roster import PREVIEW_STATUSES, classify_roster, load_roster, parse_roster_markdown
 from hr.shifts import add_days, is_workday, summarize_punches
 from models import MesTerminalBrigade, User
 
@@ -344,7 +344,6 @@ def assignment_on(db: Session, employee_id: int, day: str) -> HrAssignment | Non
 
 
 def preview_roster(db: Session, text: str | None = None, path: Path | None = None) -> dict:
-    ensure_catalogs(db)
     if text is None:
         source = path or ROSTER_PATH
         if not source.is_file():
@@ -352,47 +351,31 @@ def preview_roster(db: Session, text: str | None = None, path: Path | None = Non
         rows = load_roster(source)
     else:
         rows = parse_roster_markdown(text)
-    existing = {row.employee_code: row for row in db.query(HrEmployee).all()}
-    names: dict[str, list[HrEmployee]] = {}
-    for row in existing.values():
-        names.setdefault(norm_name(row.full_name), []).append(row)
-    devices = {row.hikvision_employee_no for row in db.query(HrDeviceIdentity).all()}
-    preview = []
-    for item in rows:
-        code = item["employee_code"]
-        found = existing.get(code)
-        same_name = [row for row in names.get(norm_name(item["full_name"]), []) if row.employee_code != code]
-        status = "NEW"
-        differences = []
-        if item["source_duplicate"]:
-            status = "DUPLICATE"
-        elif found is not None:
-            department = db.get(HrDepartment, found.department_id) if found.department_id else None
-            position = db.get(HrPosition, found.position_id) if found.position_id else None
-            if department and norm_name(department.name_source) != norm_name(item["department_name"]):
-                differences.append("department")
-            if position and norm_name(position.name_source) != norm_name(item["position_name"]):
-                differences.append("position")
-            if norm_name(found.full_name) != norm_name(item["full_name"]):
-                differences.append("full_name")
-            status = "DIFFERENT" if differences else "MATCHED"
-        elif same_name:
-            status = "SUSPECT_NAME"
-        preview.append({
-            **item,
-            "status": status,
-            "differences": differences,
-            "erp_employee_id": found.id if found else None,
-            "hikvision_known": code in devices,
-            "hired_on": "",
-            "phone": "",
-            "shift": "",
-        })
-    counts = {key: sum(1 for row in preview if row["status"] == key) for key in ("NEW", "MATCHED", "DIFFERENT", "DUPLICATE", "SUSPECT_NAME")}
-    return {"total": len(preview), "counts": counts, "rows": preview}
+    records = [
+        {"code": row.employee_code, "full_name": row.full_name, "position": "", "kind": "employee"}
+        for row in db.query(HrEmployee).all()
+    ]
+    records.extend(
+        {"code": row.hikvision_employee_no, "full_name": "", "position": "", "kind": "device"}
+        for row in db.query(HrDeviceIdentity).all()
+        if row.hikvision_employee_no
+    )
+    preview = classify_roster(rows, records)
+    counts = {status: sum(1 for row in preview if row["status"] == status) for status in PREVIEW_STATUSES}
+    return {
+        "total": len(preview),
+        "counts": counts,
+        "counts_sum": sum(counts.values()),
+        "company_database_confirmed": False,
+        "conclusion": "unverified_local_database",
+        "import_blocked": True,
+        "mapping_written": False,
+        "rows": preview,
+    }
 
 
 def apply_roster(db: Session, actor: User, decisions: list[dict], text: str | None = None) -> dict:
+    ensure_catalogs(db)
     preview = preview_roster(db, text=text)
     by_code = {}
     for row in preview["rows"]:

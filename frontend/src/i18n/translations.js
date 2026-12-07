@@ -1253,6 +1253,8 @@ uz_latn.hr = {
       PRESENT: "Ishda", LATE: "Kechikdi", ABSENT: "Kelmagan", VACATION: "Ta’til", SICK: "Kasallik", TRIP: "Xizmat safari", REST: "Dam olish",
       MISSING_CHECKOUT: "Chiqish qaydi yo‘q", EARLY_LEAVE: "Erta ketdi", UNSCHEDULED: "Jadval yo‘q", INSUFFICIENT: "Ma’lumot yetarli emas", READY: "Hisoblangan",
       DRAFT: "Qoralama", ACTIVE: "Faol", FILLING: "To‘ldirilmoqda", IN_REVIEW: "Tekshiruvda", REJECTED: "Rad etilgan", MATCH_REVIEW: "Moslashtirish kerak",
+      DEVICE_MATCHED: "Qurilma ID si topildi", POSSIBLE_MATCH: "Ehtimoliy moslik", NOT_FOUND_IN_LOCAL_DB: "Lokal bazada yo‘q",
+      DUPLICATE_SOURCE: "Manbada dublikat", ID_CONFLICT: "ID ziddiyati", UNVERIFIED: "Tasdiqlanmagan",
       PENDING: "Kutilmoqda", APPROVED: "Tasdiqlangan",
     },
 };
@@ -1597,6 +1599,8 @@ const ru = {
       PRESENT: "На работе", LATE: "Опоздал", ABSENT: "Отсутствует", VACATION: "Отпуск", SICK: "Болезнь", TRIP: "Командировка", REST: "Выходной",
       MISSING_CHECKOUT: "Нет отметки выхода", EARLY_LEAVE: "Ранний уход", UNSCHEDULED: "Нет графика", INSUFFICIENT: "Данных недостаточно", READY: "Рассчитано",
       DRAFT: "Черновик", ACTIVE: "Активен", FILLING: "Заполняется", IN_REVIEW: "На проверке", REJECTED: "Отклонён", MATCH_REVIEW: "Нужно сопоставить",
+      DEVICE_MATCHED: "ID устройства найден", POSSIBLE_MATCH: "Возможное совпадение", NOT_FOUND_IN_LOCAL_DB: "Нет в локальной базе",
+      DUPLICATE_SOURCE: "Дубликат в источнике", ID_CONFLICT: "Конфликт ID", UNVERIFIED: "Не проверено",
       PENDING: "Ожидает", APPROVED: "Утверждено",
     },
   },
