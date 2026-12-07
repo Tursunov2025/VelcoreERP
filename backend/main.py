@@ -64,6 +64,7 @@ from routers import (
     currency_router,
     dashboard_router,
     finance_router,
+    hr_router,
     forecast_router,
     gps_router,
     export_shipments_router,
@@ -423,6 +424,7 @@ upload_path = str(UPLOAD_PATH)
 UPLOAD_PATH.mkdir(parents=True, exist_ok=True)
 
 app.include_router(attendance_router.router)
+app.include_router(hr_router.router)
 app.include_router(auth_router.router)
 app.include_router(users_router.router)
 app.include_router(orders_router.router)

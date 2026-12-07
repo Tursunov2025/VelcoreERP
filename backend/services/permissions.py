@@ -153,6 +153,9 @@ def get_user_permissions(db: Session, user: User) -> dict[str, bool]:
             perms["bom_folder_import"] = True
         if "materials_inventory_approve" not in explicit:
             perms["materials_inventory_approve"] = True
+        for key in ("hr_view", "hr_manage", "hr_approve"):
+            if key not in explicit:
+                perms[key] = True
 
     # Explicit per-user grants/denials intentionally override role defaults.
     for row in rows:

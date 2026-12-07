@@ -1632,6 +1632,26 @@ export const api = {
   materialInventoryScan: (id, code) => request(`/materials/inventories/${id}/scan`, { method: "POST", body: JSON.stringify({ code }) }),
   materialInventoryApprove: (id) => request(`/materials/inventories/${id}/approve`, { method: "POST" }),
   materialInventoryRecount: (id, body) => request(`/materials/inventories/${id}/recount`, { method: "POST", body: JSON.stringify(body) }),
+  hrDashboard: (workDate = "") => request(`/hr/dashboard${workDate ? `?work_date=${workDate}` : ""}`),
+  hrRosterPreview: () => request("/hr/roster/preview"),
+  hrRosterApply: (body) => request("/hr/roster/apply", { method: "POST", body: JSON.stringify(body) }),
+  hrEmployees: () => request("/hr/employees"),
+  hrEmployee: (id) => request(`/hr/employees/${id}`),
+  hrUpdateEmployee: (id, body) => request(`/hr/employees/${id}`, { method: "PUT", body: JSON.stringify(body) }),
+  hrPending: () => request("/hr/pending"),
+  hrPendingUpdate: (id, body) => request(`/hr/pending/${id}`, { method: "POST", body: JSON.stringify(body) }),
+  hrAttendance: (params = {}) => {
+    const query = new URLSearchParams();
+    Object.entries(params).forEach(([key, value]) => { if (value) query.set(key, value); });
+    const text = query.toString();
+    return request(`/hr/attendance${text ? `?${text}` : ""}`);
+  },
+  hrCorrections: () => request("/hr/attendance/corrections"),
+  hrReviewCorrection: (id, approve) => request(`/hr/attendance/corrections/${id}/review`, { method: "POST", body: JSON.stringify({ approve }) }),
+  hrDepartments: () => request("/hr/departments"),
+  hrPositions: () => request("/hr/positions"),
+  hrSaveShift: (body) => request("/hr/shifts", { method: "POST", body: JSON.stringify(body) }),
+  hrKpiDefinitions: () => request("/hr/kpi/definitions"),
   materialInventoryEvidence: (id, lineId, file, extra = {}) => {
     const data = new FormData();
     data.append("file", file);

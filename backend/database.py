@@ -257,6 +257,8 @@ def run_migrations():
     upgrade_product_passport_details(engine)
     upgrade_attendance_hikvision(engine)
     upgrade_bom_folder_import(engine)
+    from migrations.hr_workforce import upgrade as upgrade_hr_workforce
+    upgrade_hr_workforce(engine)
 
     if not DATABASE_URL.startswith("sqlite"):
 

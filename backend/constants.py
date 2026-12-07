@@ -119,6 +119,12 @@ ATTENDANCE_PERMISSIONS = [
     "attendance_manage",
 ]
 
+HR_PERMISSIONS = [
+    "hr_view",
+    "hr_manage",
+    "hr_approve",
+]
+
 PRODUCTION_PROJECT_STATUSES = [
     "draft", "planned", "released", "in_production", "partially_ready",
     "ready_to_ship", "shipped", "partially_delivered", "delivered", "completed", "cancelled",
@@ -202,6 +208,7 @@ ALL_PERMISSION_KEYS = (
     + LOGISTICS_PERMISSIONS
     + TRACEABILITY_PERMISSIONS
     + ATTENDANCE_PERMISSIONS
+    + HR_PERMISSIONS
 )
 
 DEFAULT_OPERATOR_PERMISSIONS = {
@@ -252,6 +259,9 @@ DEFAULT_OPERATOR_PERMISSIONS = {
     **{key: False for key in PRODUCTION_PROJECT_PERMISSIONS},
     "attendance_view": False,
     "attendance_manage": False,
+    "hr_view": False,
+    "hr_manage": False,
+    "hr_approve": False,
 }
 
 NOTIFICATION_EVENTS = [

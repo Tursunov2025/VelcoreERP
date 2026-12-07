@@ -223,6 +223,9 @@ def remember_event(db: Session, event: dict, device_key: str, device_ip: str, de
     db.add(row)
     if row.review_flag:
         record_review(db, "agent", row.review_flag, "event", fingerprint[:16], f"{device_key} serial={serial}")
+    seen_name = str(stamped.get("name") or stamped.get("employeeName") or "")
+    from hr.service import note_attendance_event
+    note_attendance_event(db, row, seen_name)
     return row, True
 
 

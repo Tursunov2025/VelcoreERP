@@ -136,6 +136,11 @@ class AttendanceShiftRule(Base):
     end_hhmm = Column(String(5), nullable=False)
     timezone = Column(String(64), default="Asia/Tashkent", nullable=False)
     active = Column(Boolean, default=True)
+    break_minutes = Column(Integer, default=0, nullable=False)
+    grace_minutes = Column(Integer, default=0, nullable=False)
+    early_leave_grace_minutes = Column(Integer, default=0, nullable=False)
+    night_shift = Column(Boolean, default=False, nullable=False)
+    weekdays = Column(String(32), default="1,2,3,4,5", nullable=False)
 
 
 class AttendanceAgentReport(Base):
