@@ -1694,6 +1694,8 @@ class MesTerminalBrigade(Base):
         index=True,
     )
     is_active = Column(Boolean, default=True, nullable=False)
+    hr_department_id = Column(Integer, nullable=True, index=True)
+    shift_rule_id = Column(Integer, nullable=True, index=True)
     created_by = Column(String(100), default="", nullable=False)
     updated_by = Column(String(100), default="", nullable=False)
     created_at = Column(DateTime, default=utcnow, nullable=False)

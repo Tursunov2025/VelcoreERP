@@ -176,9 +176,10 @@ def test_roster_parser_and_preview():
     by_status = {}
     for row in preview["rows"]:
         by_status.setdefault(row["status"], []).append(row["employee_code"])
-    assert "1001" in by_status["DUPLICATE"]
-    assert "2002" in by_status["NEW"]
-    assert "2003" in by_status["SUSPECT_NAME"]
+    assert "1001" in by_status["DUPLICATE_SOURCE"]
+    assert "2002" in by_status["NOT_FOUND_IN_LOCAL_DB"]
+    assert "2003" in by_status["POSSIBLE_MATCH"]
+    assert sum(preview["counts"].values()) == preview["total"]
     before = db.query(HrEmployee).count()
     actor = _user_row(db, "hr", "admin")
     db.commit()
@@ -187,13 +188,9 @@ def test_roster_parser_and_preview():
         {"employee_code": "2002", "action": "create"},
         {"employee_code": "2003", "action": "create"},
     ], text=text)
-    assert result["created"] == 1
-    created = db.query(HrEmployee).filter(HrEmployee.employee_code == "2002").one()
-    assert created.full_name == "Yangi Xodim"
-    assert created.phone == ""
-    assert created.hired_on == ""
-    assert created.status == "DRAFT"
-    assert db.query(HrEmployee).count() == before + 1
+    assert result["created"] == 0
+    assert db.query(HrEmployee).filter(HrEmployee.employee_code == "2002").first() is None
+    assert db.query(HrEmployee).count() == before
     kept = db.query(HrPosition).filter(HrPosition.id == existing.position_id).one()
     assert kept.name_source == "Резчик"
     try:

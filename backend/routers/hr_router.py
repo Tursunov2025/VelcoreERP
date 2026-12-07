@@ -1,11 +1,28 @@
 """HR API. It reads Hikvision identifiers already stored by attendance and does not call the device."""
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from auth.deps import get_current_user
 from database import get_db
+from hr.workforce import (
+    archive_employee,
+    create_employee,
+    discovered_profiles,
+    employee_page,
+    export_employees,
+    history,
+    link_face,
+    list_brigades,
+    list_devices,
+    list_shifts,
+    save_brigade,
+    save_department,
+    save_position,
+    unlink_face,
+)
 from hr.service import (
     HrError,
     apply_roster,
@@ -41,6 +58,7 @@ class DecisionBody(BaseModel):
 
 
 class EmployeeBody(BaseModel):
+    full_name: str | None = None
     phone: str | None = None
     address: str | None = None
     document_note: str | None = None
@@ -110,6 +128,58 @@ class KpiBody(BaseModel):
     facts: list[dict] | None = None
 
 
+class EmployeeCreateBody(BaseModel):
+    employee_code: str
+    full_name: str
+    phone: str = ""
+    address: str = ""
+    document_note: str = ""
+    photo_url: str = ""
+    job_title: str = ""
+    qualification: str = ""
+    hired_on: str = ""
+    status: str = "DRAFT"
+    department_id: int | None = None
+    position_id: int | None = None
+    mes_brigade_id: int | None = None
+    shift_rule_id: int | None = None
+    user_id: int | None = None
+
+
+class DepartmentBody(BaseModel):
+    id: int | None = None
+    code: str = ""
+    name: str
+    kind: str = "DEPARTMENT"
+    responsible_name: str = ""
+    is_active: bool = True
+    mes_brigade_id: int | None = None
+
+
+class PositionBody(BaseModel):
+    id: int | None = None
+    code: str = ""
+    name: str
+    profession_key: str = ""
+    description: str = ""
+    is_active: bool = True
+
+
+class BrigadeBody(BaseModel):
+    id: int | None = None
+    name: str
+    brigadier_user_id: int | None = None
+    hr_department_id: int | None = None
+    shift_rule_id: int | None = None
+    is_active: bool = True
+
+
+class FaceLinkBody(BaseModel):
+    device_key: str
+    hikvision_employee_no: str
+    confirm: bool = False
+
+
 def _call(db: Session, action):
     try:
         return action()
@@ -156,11 +226,62 @@ def hr_roster_apply(body: DecisionBody, db: Session = Depends(get_db), user: Use
 
 
 @router.get("/employees")
-def hr_employees(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    if user.role not in {"admin", "super_admin"} and not user_has_permission(db, user, "hr_view"):
-        return {"rows": list_employees(db, user)}
-    _view(db, user)
-    return {"rows": list_employees(db, user)}
+def hr_employees(
+    q: str = "",
+    status: str = "",
+    department_id: int | None = None,
+    position_id: int | None = None,
+    mes_brigade_id: int | None = None,
+    shift_rule_id: int | None = None,
+    face: str = "",
+    page: int = 1,
+    page_size: int = 25,
+    sort: str = "employee_code",
+    direction: str = "asc",
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    return employee_page(db, user, {
+        "q": q, "status": status, "department_id": department_id, "position_id": position_id,
+        "mes_brigade_id": mes_brigade_id, "shift_rule_id": shift_rule_id, "face": face,
+        "page": page, "page_size": page_size, "sort": sort, "direction": direction,
+    })
+
+
+@router.get("/employees/export")
+def hr_employees_export(
+    q: str = "",
+    status: str = "",
+    department_id: int | None = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    payload = export_employees(db, user, {"q": q, "status": status, "department_id": department_id})
+    return StreamingResponse(iter([payload]), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", headers={"Content-Disposition": "attachment; filename=kadrlar.xlsx"})
+
+
+@router.post("/employees")
+def hr_employee_create(body: EmployeeCreateBody, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    _manage(db, user)
+    return _call(db, lambda: create_employee(db, user, body.model_dump()))
+
+
+@router.post("/employees/{employee_id}/archive")
+def hr_employee_archive(employee_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    _manage(db, user)
+    return _call(db, lambda: archive_employee(db, user, employee_id))
+
+
+@router.post("/employees/{employee_id}/face")
+def hr_face_link(employee_id: int, body: FaceLinkBody, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    _manage(db, user)
+    return _call(db, lambda: link_face(db, user, employee_id, body.model_dump()))
+
+
+@router.delete("/face/{identity_id}")
+def hr_face_unlink(identity_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    _manage(db, user)
+    return _call(db, lambda: unlink_face(db, user, identity_id))
 
 
 @router.get("/employees/{employee_id}")
@@ -240,16 +361,64 @@ def hr_mark(body: MarkBody, db: Session = Depends(get_db), user: User = Depends(
 
 @router.get("/departments")
 def hr_departments(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    ensure_catalogs(db)
-    db.commit()
     rows = db.query(HrDepartment).order_by(HrDepartment.name_source).all()
-    return {"rows": [{"id": row.id, "code": row.code, "name": row.name_source, "kind": row.kind, "mes_brigade_id": row.mes_brigade_id} for row in rows]}
+    return {"rows": [{"id": row.id, "code": row.code, "name": row.name_source, "kind": row.kind, "responsible_name": row.responsible_name or "", "is_active": row.is_active, "mes_brigade_id": row.mes_brigade_id} for row in rows]}
+
+
+@router.post("/departments")
+def hr_department_save(body: DepartmentBody, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    _manage(db, user)
+    return _call(db, lambda: save_department(db, user, body.model_dump()))
 
 
 @router.get("/positions")
 def hr_positions(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     rows = db.query(HrPosition).order_by(HrPosition.name_source).all()
-    return {"rows": [{"id": row.id, "code": row.code, "name": row.name_source, "profession_key": row.normalized_key} for row in rows]}
+    return {"rows": [{"id": row.id, "code": row.code, "name": row.name_source, "profession_key": row.normalized_key, "description": row.description or "", "is_active": row.is_active} for row in rows]}
+
+
+@router.post("/positions")
+def hr_position_save(body: PositionBody, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    _manage(db, user)
+    return _call(db, lambda: save_position(db, user, body.model_dump()))
+
+
+@router.get("/brigades")
+def hr_brigades(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    return {"rows": list_brigades(db, user)}
+
+
+@router.post("/brigades")
+def hr_brigade_save(body: BrigadeBody, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    _manage(db, user)
+    return _call(db, lambda: save_brigade(db, user, body.model_dump()))
+
+
+@router.get("/shifts")
+def hr_shifts(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    return {"rows": list_shifts(db)}
+
+
+@router.get("/devices")
+def hr_devices(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    if user.role not in {"admin", "super_admin"} and not (
+        user_has_permission(db, user, "hr_view")
+        or user_has_permission(db, user, "hr_manage")
+        or user_has_permission(db, user, "attendance_view")
+    ):
+        raise HTTPException(status_code=403, detail="hr_permission_denied")
+    return {"rows": list_devices(db)}
+
+
+@router.get("/discovered")
+def hr_discovered(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    _view(db, user)
+    return {"rows": discovered_profiles(db)}
+
+
+@router.get("/history")
+def hr_history(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    return {"rows": history(db, user)}
 
 
 @router.post("/shifts")
@@ -285,7 +454,5 @@ def hr_brigade_kpi(brigade_id: int, period_key: str, db: Session = Depends(get_d
 
 @router.get("/kpi/definitions")
 def hr_kpi_definitions(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    ensure_catalogs(db)
-    db.commit()
     rows = db.query(HrKpiDefinition).filter(HrKpiDefinition.is_active.is_(True)).all()
     return {"rows": [{"profession_key": row.profession_key, "name": row.name, "weight": row.weight, "formula": row.formula_note} for row in rows]}

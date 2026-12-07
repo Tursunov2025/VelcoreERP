@@ -18,6 +18,7 @@ class HrDepartment(Base):
     code = Column(String(64), unique=True, nullable=False)
     name_source = Column(String(180), nullable=False)
     kind = Column(String(24), nullable=False, default="DEPARTMENT")
+    responsible_name = Column(String(120), nullable=False, default="")
     mes_brigade_id = Column(Integer, ForeignKey("mes_terminal_brigades.id"), nullable=True, index=True)
     is_active = Column(Boolean, default=True, nullable=False)
 
@@ -29,6 +30,7 @@ class HrPosition(Base):
     code = Column(String(64), unique=True, nullable=False)
     name_source = Column(String(180), nullable=False)
     normalized_key = Column(String(80), nullable=False, default="", index=True)
+    description = Column(String(400), nullable=False, default="")
     is_active = Column(Boolean, default=True, nullable=False)
 
 

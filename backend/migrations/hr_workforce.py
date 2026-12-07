@@ -37,6 +37,7 @@ def upgrade(engine) -> None:
     ):
         model.__table__.create(bind=engine, checkfirst=True)
     _ensure_shift_columns(engine)
+    _ensure_hr_columns(engine)
     print("HR WORKFORCE MIGRATION COMPLETED")
 
 
@@ -63,3 +64,37 @@ def _ensure_shift_columns(engine) -> None:
             continue
         with engine.begin() as connection:
             connection.execute(text(f"ALTER TABLE attendance_shift_rules ADD COLUMN {name} {ddl}"))
+
+
+def _ensure_hr_columns(engine) -> None:
+    inspector = inspect(engine)
+    tables = set(inspector.get_table_names())
+    additions = {
+        "hr_departments": {"responsible_name": "VARCHAR(120) DEFAULT ''"},
+        "hr_positions": {"description": "VARCHAR(400) DEFAULT ''"},
+        "mes_terminal_brigades": {
+            "hr_department_id": "INTEGER",
+            "shift_rule_id": "INTEGER",
+        },
+    }
+    for table, columns in additions.items():
+        if table not in tables:
+            continue
+        present = {column["name"] for column in inspector.get_columns(table)}
+        for name, ddl in columns.items():
+            if name in present:
+                continue
+            with engine.begin() as connection:
+                connection.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"))
+    for name, table, column in (
+        ("ix_hr_employees_department_id", "hr_employees", "department_id"),
+        ("ix_hr_employees_position_id", "hr_employees", "position_id"),
+        ("ix_hr_employees_shift_rule_id", "hr_employees", "shift_rule_id"),
+    ):
+        if table not in tables:
+            continue
+        existing = {index["name"] for index in inspector.get_indexes(table)}
+        if name in existing:
+            continue
+        with engine.begin() as connection:
+            connection.execute(text(f"CREATE INDEX IF NOT EXISTS {name} ON {table} ({column})"))

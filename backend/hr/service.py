@@ -166,6 +166,7 @@ def _employee_public(db: Session, row: HrEmployee) -> dict:
     shift = db.get(AttendanceShiftRule, row.shift_rule_id) if row.shift_rule_id else None
     identities = db.query(HrDeviceIdentity).filter(HrDeviceIdentity.employee_id == row.id).all()
     user = db.get(User, row.user_id) if row.user_id else None
+    brigade = db.get(MesTerminalBrigade, row.mes_brigade_id) if row.mes_brigade_id else None
     return {
         "id": row.id,
         "employee_code": row.employee_code,
@@ -183,6 +184,7 @@ def _employee_public(db: Session, row: HrEmployee) -> dict:
         "job_title": row.job_title,
         "qualification": row.qualification,
         "mes_brigade_id": row.mes_brigade_id,
+        "brigade": brigade.name if brigade else "",
         "shift": shift.name if shift else "",
         "shift_rule_id": row.shift_rule_id,
         "hired_on": row.hired_on,
@@ -194,6 +196,7 @@ def _employee_public(db: Session, row: HrEmployee) -> dict:
         "face_linked": bool(identities),
         "devices": [
             {
+                "id": item.id,
                 "device_key": item.device_key,
                 "hikvision_employee_no": item.hikvision_employee_no,
                 "sync_status": item.sync_status,
@@ -230,13 +233,8 @@ def assert_visible(db: Session, actor: User | None, employee_id: int) -> None:
 
 
 def list_employees(db: Session, actor: User | None) -> list[dict]:
-    allowed = visible_employee_ids(db, actor)
-    query = db.query(HrEmployee).order_by(HrEmployee.employee_code)
-    if allowed is not None:
-        if not allowed:
-            return []
-        query = query.filter(HrEmployee.id.in_(allowed))
-    return [_employee_public(db, row) for row in query.all()]
+    from hr.workforce import employee_page
+    return employee_page(db, actor, {"page": 1, "export": True})["rows"]
 
 
 def get_employee(db: Session, actor: User | None, employee_id: int) -> dict:
@@ -278,12 +276,16 @@ def update_employee(db: Session, actor: User, employee_id: int, fields: dict) ->
         raise HrError("employee_not_found", 404)
     assert_visible(db, actor, employee_id)
     old = _employee_public(db, row)
-    allowed = ("phone", "address", "document_note", "photo_url", "job_title", "qualification", "hired_on", "left_on", "status")
+    allowed = ("full_name", "phone", "address", "document_note", "photo_url", "job_title", "qualification", "hired_on", "left_on", "status")
     for key in allowed:
         if key in fields and fields[key] is not None:
-            setattr(row, key, str(fields[key]))
-    if fields.get("user_id"):
-        row.user_id = int(fields["user_id"])
+            value = str(fields[key]).strip() if key == "full_name" else str(fields[key])
+            if key == "full_name" and not value:
+                continue
+            setattr(row, key, value)
+    if "user_id" in fields:
+        from hr.workforce import _bind_user
+        row.user_id = _bind_user(db, fields.get("user_id"), row.id)
     audit(db, "employee_update", actor.username, row.id, old, fields)
     db.commit()
     return get_employee(db, actor, row.id)
@@ -857,19 +859,12 @@ def brigade_kpi(db: Session, brigade_id: int, period_key: str) -> dict:
 
 
 def dashboard(db: Session, actor: User | None, day: str) -> dict:
-    ensure_catalogs(db)
+    from hr.workforce import workforce_stats
     attendance = daily_attendance(db, actor, day)
-    employees = list_employees(db, actor)
-    active = [row for row in employees if row["status"] == "ACTIVE"]
-    from services.permissions import user_has_permission
-    sees_pending = actor is None or actor.role in {"admin", "super_admin"} or user_has_permission(db, actor, "hr_view") or user_has_permission(db, actor, "hr_manage")
+    stats = workforce_stats(db, actor)
     return {
-        "employees": len(employees),
-        "active": len(active),
-        "pending": db.query(HrPendingProfile).filter(HrPendingProfile.status.in_(["NEW", "MATCH_REVIEW", "FILLING", "IN_REVIEW"])).count() if sees_pending else 0,
-        "incomplete": sum(1 for row in active if not row["department"] or not row["position"]),
+        **stats,
         "attendance": attendance,
-        "departments": db.query(HrDepartment).count(),
         "positions": [
             {"name": row.name_source, "key": row.normalized_key}
             for row in db.query(HrPosition).all()

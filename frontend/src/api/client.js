@@ -1635,9 +1635,27 @@ export const api = {
   hrDashboard: (workDate = "") => request(`/hr/dashboard${workDate ? `?work_date=${workDate}` : ""}`),
   hrRosterPreview: () => request("/hr/roster/preview"),
   hrRosterApply: (body) => request("/hr/roster/apply", { method: "POST", body: JSON.stringify(body) }),
-  hrEmployees: () => request("/hr/employees"),
+  hrEmployees: (params = {}) => {
+    const query = new URLSearchParams();
+    Object.entries(params).forEach(([key, value]) => { if (value !== undefined && value !== null && value !== "") query.set(key, value); });
+    const text = query.toString();
+    return request(`/hr/employees${text ? `?${text}` : ""}`);
+  },
   hrEmployee: (id) => request(`/hr/employees/${id}`),
+  hrCreateEmployee: (body) => request("/hr/employees", { method: "POST", body: JSON.stringify(body) }),
   hrUpdateEmployee: (id, body) => request(`/hr/employees/${id}`, { method: "PUT", body: JSON.stringify(body) }),
+  hrArchiveEmployee: (id) => request(`/hr/employees/${id}/archive`, { method: "POST" }),
+  hrAssignEmployee: (id, body) => request(`/hr/employees/${id}/assignment`, { method: "POST", body: JSON.stringify(body) }),
+  hrLinkFace: (id, body) => request(`/hr/employees/${id}/face`, { method: "POST", body: JSON.stringify(body) }),
+  hrUnlinkFace: (id) => request(`/hr/face/${id}`, { method: "DELETE" }),
+  hrSaveDepartment: (body) => request("/hr/departments", { method: "POST", body: JSON.stringify(body) }),
+  hrSavePosition: (body) => request("/hr/positions", { method: "POST", body: JSON.stringify(body) }),
+  hrBrigades: () => request("/hr/brigades"),
+  hrSaveBrigade: (body) => request("/hr/brigades", { method: "POST", body: JSON.stringify(body) }),
+  hrShiftRules: () => request("/hr/shifts"),
+  hrDevices: () => request("/hr/devices"),
+  hrDiscovered: () => request("/hr/discovered"),
+  hrHistory: () => request("/hr/history"),
   hrPending: () => request("/hr/pending"),
   hrPendingUpdate: (id, body) => request(`/hr/pending/${id}`, { method: "POST", body: JSON.stringify(body) }),
   hrAttendance: (params = {}) => {
