@@ -247,6 +247,12 @@ export const NAV_SECTIONS = [
       { path: "/logistics/transport", iconKey: "transport", permission: "export_view" },
       { path: "/logistics/drivers", iconKey: "drivers", permission: "export_view" },
       { path: "/logistics/gps", iconKey: "gpsMonitoring", permission: "export_view" },
+      {
+        path: "/logistics/gps/monitor",
+        iconKey: "gpsTvMonitor",
+        // Must match backend trip_tracking_router._view() — not export_view alone.
+        anyPermissions: ["gps_trip_view", "mes_terminal_dispatch"],
+      },
       { path: "/logistics/gps/tasks", iconKey: "gpsTasks", permission: "export_view" },
       { path: "/logistics/delivery-history", iconKey: "deliveryHistory", permission: "export_view" },
     ],
@@ -269,8 +275,11 @@ export const NAV_SECTIONS = [
 function itemAllowed(item, permissions, isAdmin) {
   if (item.hidden) return false;
   if (item.adminOnly && !isAdmin) return false;
-  if (!item.permission) return true;
   if (isAdmin) return true;
+  if (Array.isArray(item.anyPermissions) && item.anyPermissions.length) {
+    return item.anyPermissions.some((key) => Boolean(permissions?.[key]));
+  }
+  if (!item.permission) return true;
   if (item.iconKey === "mes") {
     return MES_ANY_PERMISSIONS.some((key) => Boolean(permissions?.[key]));
   }
@@ -309,23 +318,11 @@ export const ADMIN_NAV_ITEM = {
 
 export function filterNavByPermissions(items, permissions, isAdmin) {
 
-  return items.filter((item) => {
-
-    if (item.adminOnly && !isAdmin) return false;
-
-    if (!item.permission) return true;
-
-    if (isAdmin) return true;
-
-    if (item.iconKey === "mes") {
-      return MES_ANY_PERMISSIONS.some((key) => Boolean(permissions?.[key]));
-    }
-
-    return Boolean(permissions?.[item.permission]);
-
-  });
+  return items.filter((item) => itemAllowed(item, permissions, isAdmin));
 
 }
+
+export { itemAllowed as navItemAllowed };
 
 
 

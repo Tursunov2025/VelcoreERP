@@ -1,3 +1,4 @@
+import { useLocation } from "react-router-dom";
 import { useAuth } from "../../context/AuthContext";
 import { useBranding } from "../../context/BrandingContext";
 import LogoutButton from "./LogoutButton";
@@ -9,6 +10,18 @@ import ModuleStateGate from "./ModuleStateGate";
 export default function AppShell({ children }) {
   const { username, role, department } = useAuth();
   const { branding } = useBranding();
+  const { pathname } = useLocation();
+  const isGpsTvMonitor =
+    pathname === "/logistics/gps/monitor" ||
+    pathname.startsWith("/logistics/gps/monitor/");
+
+  if (isGpsTvMonitor) {
+    return (
+      <div className="min-h-screen overflow-hidden bg-[#070b14]">
+        <ModuleStateGate>{children}</ModuleStateGate>
+      </div>
+    );
+  }
 
   return (
     <div

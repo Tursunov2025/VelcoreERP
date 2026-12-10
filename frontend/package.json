@@ -14,6 +14,7 @@
     "test:r2-errors": "node scripts/test-r2-error-normalizer.mjs",
     "test:project-editor": "node scripts/test-project-editor-save-release.mjs",
     "test:logistics-center": "node scripts/test-logistics-center.mjs",
+    "test:gps-tv-monitor": "node scripts/test-gps-tv-monitor.mjs",
     "preview": "vite preview",
     "preview:prod": "vite preview --host 0.0.0.0 --port 5173",
     "mobile:assets": "npx capacitor-assets generate --android --assetPath resources",

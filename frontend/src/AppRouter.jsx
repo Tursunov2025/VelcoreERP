@@ -25,6 +25,7 @@ import DriverTrackingPage from "./pages/DriverTrackingPage";
 import VehiclesPage from "./pages/VehiclesPage";
 import DriversPage from "./pages/DriversPage";
 import GpsMonitoringHubPage from "./pages/gps/GpsMonitoringHubPage";
+import GpsTvMonitorPage from "./pages/gps/GpsTvMonitorPage";
 import TransportTasksPage from "./pages/gps/TransportTasksPage";
 import DriverMobilePage from "./pages/driver/DriverMobilePage";
 import WarehouseForecastPage from "./pages/WarehouseForecastPage";
@@ -213,6 +214,7 @@ function AppRoutes() {
             <Route path="logistics/transport" element={<CanonicalTransportPage />} />
             <Route path="logistics/drivers" element={<CanonicalDriversPage />} />
             <Route path="logistics/gps" element={<GpsMonitoringHubPage />} />
+            <Route path="logistics/gps/monitor" element={<GpsTvMonitorPage />} />
             <Route path="logistics/gps/tasks" element={<TransportTasksPage />} />
             <Route path="logistics/delivery-history" element={<CanonicalDeliveryHistoryPage />} />
             <Route path="logistics/finished-warehouse" element={<LegacyLogisticsRedirect to="/mes/finished-warehouse" />} />
