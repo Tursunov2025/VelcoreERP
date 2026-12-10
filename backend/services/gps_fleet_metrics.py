@@ -3,6 +3,24 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
+# Bump when distance window/merge/filter semantics change so process-local
+# fleet distance cache cannot reuse stale payloads across algorithm revisions.
+DISTANCE_ALGORITHM_VERSION = 3
+
+
+def fleet_distance_cache_key(vehicle_ids, start_utc, week_start_utc, algorithm_version=None):
+    """Stable cache identity for fleet daily/weekly distance payloads."""
+    version = DISTANCE_ALGORITHM_VERSION if algorithm_version is None else int(algorithm_version)
+    ids = tuple(sorted(int(vid) for vid in (vehicle_ids or [])))
+    start = naive_utc(start_utc)
+    week_start = naive_utc(week_start_utc)
+    return (
+        version,
+        ids,
+        start.isoformat(sep=" ", timespec="seconds") if start else None,
+        week_start.isoformat(sep=" ", timespec="seconds") if week_start else None,
+    )
+
 
 def naive_utc(value):
     if value is None:

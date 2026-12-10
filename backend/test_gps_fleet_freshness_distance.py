@@ -224,3 +224,81 @@ def test_mixed_old_and_new_sources_dedupe_identical_timestamp():
 
 def test_normalize_plate_collapses_whitespace_and_case():
     assert normalize_plate(" 01 a 777 aa ") == "01A777AA"
+
+
+def test_unique_plate_maps_both_sides():
+    from services.gps_vehicle_identity import build_unique_plate_maps
+
+    mes = [(10, "01 A 111 AA"), (11, "02B222BB")]
+    legacy = [(100, "01a111aa"), (200, "02 B 222 BB")]
+    mes_to_legacy, legacy_to_mes, diag = build_unique_plate_maps(mes, legacy)
+    assert mes_to_legacy == {10: 100, 11: 200}
+    assert legacy_to_mes == {100: 10, 200: 11}
+    assert diag["mapped"] == 2
+    assert diag["rejected_plates"] == []
+
+
+def test_duplicate_mes_plate_rejects_mapping():
+    from services.gps_vehicle_identity import build_unique_plate_maps
+
+    mes = [(10, "01A111AA"), (12, "01 A 111 AA")]
+    legacy = [(100, "01A111AA")]
+    mes_to_legacy, legacy_to_mes, diag = build_unique_plate_maps(mes, legacy)
+    assert mes_to_legacy == {}
+    assert legacy_to_mes == {}
+    assert diag["rejected_duplicate_mes"] == 1
+    assert diag["rejected_plates"][0]["reason"] == "duplicate_plate_mes"
+
+
+def test_duplicate_legacy_plate_rejects_mapping():
+    from services.gps_vehicle_identity import build_unique_plate_maps
+
+    mes = [(10, "01A111AA")]
+    legacy = [(100, "01A111AA"), (101, "01a111aa")]
+    mes_to_legacy, legacy_to_mes, diag = build_unique_plate_maps(mes, legacy)
+    assert mes_to_legacy == {}
+    assert legacy_to_mes == {}
+    assert diag["rejected_duplicate_legacy"] == 1
+
+
+def test_empty_plate_is_skipped():
+    from services.gps_vehicle_identity import build_unique_plate_maps
+
+    mes = [(10, "   "), (11, None), (12, "01A111AA")]
+    legacy = [(100, ""), (200, "01A111AA")]
+    mes_to_legacy, legacy_to_mes, diag = build_unique_plate_maps(mes, legacy)
+    assert mes_to_legacy == {12: 200}
+    assert legacy_to_mes == {200: 12}
+    assert diag["skipped_empty_plate"] >= 3
+
+
+def test_same_integer_id_different_plates_do_not_map():
+    from services.gps_vehicle_identity import build_unique_plate_maps
+
+    mes = [(7, "MES-ONLY-1")]
+    legacy = [(7, "LEGACY-ONLY-9")]
+    mes_to_legacy, legacy_to_mes, diag = build_unique_plate_maps(mes, legacy)
+    assert mes_to_legacy == {}
+    assert legacy_to_mes == {}
+    assert diag["mapped"] == 0
+
+
+def test_distance_cache_key_changes_with_fleet_day_and_version():
+    from services.gps_fleet_metrics import DISTANCE_ALGORITHM_VERSION, fleet_distance_cache_key
+
+    start = datetime(2026, 3, 15, 19, 0, 0)
+    week = datetime(2026, 3, 9, 19, 0, 0)
+    key_a = fleet_distance_cache_key([3, 1, 2], start, week)
+    key_b = fleet_distance_cache_key([1, 2, 3], start, week)
+    assert key_a == key_b
+    assert key_a[0] == DISTANCE_ALGORITHM_VERSION
+    assert key_a[1] == (1, 2, 3)
+
+    other_fleet = fleet_distance_cache_key([1, 2], start, week)
+    other_day = fleet_distance_cache_key([1, 2, 3], start + timedelta(days=1), week)
+    other_week = fleet_distance_cache_key([1, 2, 3], start, week + timedelta(days=7))
+    other_version = fleet_distance_cache_key([1, 2, 3], start, week, algorithm_version=999)
+    assert key_a != other_fleet
+    assert key_a != other_day
+    assert key_a != other_week
+    assert key_a != other_version

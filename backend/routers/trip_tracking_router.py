@@ -15,9 +15,11 @@ from models import (GpsAlertState, GpsLocation, GpsVehicleStop, MesGpsDevice, Me
                     MesVehicle, ProductionProject, User, UserIdentityProfile)
 from services.gps_geocode import cached_reverse_geocode, haversine_meters
 from services.gps_fleet_metrics import (
+    DISTANCE_ALGORITHM_VERSION,
     choose_fleet_latest as _choose_fleet_latest,
     distance_by_vehicle as _distance_by_vehicle_impl,
     fleet_device_point as _fleet_device_point,
+    fleet_distance_cache_key as _fleet_distance_cache_key,
     merge_distance_rows as _merge_distance_rows,
     naive_utc as _naive_utc,
     remap_legacy_gps_rows as _remap_legacy_gps_rows,
@@ -35,28 +37,49 @@ from services.trip_tracking import (
 
 router = APIRouter(prefix="/mes/finished-logistics", tags=["mes-trip-tracking"])
 
-_DISTANCE_CACHE = {"expires": 0.0, "daily": {}, "weekly": {}}
+_DISTANCE_CACHE = {
+    "expires": 0.0,
+    "key": None,
+    "daily": {},
+    "weekly": {},
+    "algorithm_version": DISTANCE_ALGORITHM_VERSION,
+}
 _DISTANCE_LOCK = threading.Lock()
+_DISTANCE_CACHE_TTL_SECONDS = 45.0
 
 
 def _distance_by_vehicle(rows, *, window_start=None):
     return _distance_by_vehicle_impl(rows, haversine_meters, window_start=window_start)
 
 
-def _cached_fleet_distances(db, vehicles, week_start_utc, start_utc, now_utc):
+def _distance_cache_hit(cache_key):
+    return (
+        time.monotonic() < _DISTANCE_CACHE["expires"]
+        and _DISTANCE_CACHE.get("key") == cache_key
+        and _DISTANCE_CACHE.get("algorithm_version") == DISTANCE_ALGORITHM_VERSION
+    )
+
+
+def _cached_fleet_distances(db, vehicles, week_start_utc, start_utc, now_utc, legacy_to_mes=None):
     """Reuse one weekly distance pass for every open fleet screen.
 
     Asia/Tashkent day/week bounds are supplied as naive UTC. A one-day lookback
     supplies seed points so the first in-window segment is not lost. Legacy
-    GpsLocation rows are included only after plate → MesVehicle remapping.
+    GpsLocation rows are included only after unique plate → MesVehicle remapping.
+
+    Cache identity includes sorted vehicle IDs, day/week window starts, and the
+    distance algorithm version so another fleet or day never reuses the payload.
     """
-    if time.monotonic() < _DISTANCE_CACHE["expires"]:
+    mes_ids = [int(vehicle.id) for vehicle in vehicles]
+    cache_key = _fleet_distance_cache_key(mes_ids, start_utc, week_start_utc)
+    if _distance_cache_hit(cache_key):
         return _DISTANCE_CACHE["daily"], _DISTANCE_CACHE["weekly"]
     with _DISTANCE_LOCK:
-        if time.monotonic() < _DISTANCE_CACHE["expires"]:
+        if _distance_cache_hit(cache_key):
             return _DISTANCE_CACHE["daily"], _DISTANCE_CACHE["weekly"]
 
-        mes_to_legacy, legacy_to_mes = build_mes_legacy_vehicle_maps(db, vehicles)
+        if legacy_to_mes is None:
+            _mes_to_legacy, legacy_to_mes = build_mes_legacy_vehicle_maps(db, vehicles)
         seed_floor = week_start_utc - timedelta(days=1)
         legacy_ids = list(legacy_to_mes.keys())
 
@@ -80,7 +103,6 @@ def _cached_fleet_distances(db, vehicles, week_start_utc, start_utc, now_utc):
                 .all()
             )
 
-        mes_ids = [vehicle.id for vehicle in vehicles]
         trip_rows = []
         if mes_ids:
             trip_rows = (
@@ -112,7 +134,9 @@ def _cached_fleet_distances(db, vehicles, week_start_utc, start_utc, now_utc):
         daily = _distance_by_vehicle(rows, window_start=start_utc)
         _DISTANCE_CACHE["daily"] = daily
         _DISTANCE_CACHE["weekly"] = weekly
-        _DISTANCE_CACHE["expires"] = time.monotonic() + 45
+        _DISTANCE_CACHE["key"] = cache_key
+        _DISTANCE_CACHE["algorithm_version"] = DISTANCE_ALGORITHM_VERSION
+        _DISTANCE_CACHE["expires"] = time.monotonic() + _DISTANCE_CACHE_TTL_SECONDS
         return daily, weekly
 
 
@@ -289,14 +313,21 @@ def tracking_fleet(driver_user_id:int|None=None,vehicle_id:int|None=None,trip_id
     project_ids={row.project_id for row in selected_trips.values() if row}
     projects={row.id:row for row in db.query(ProductionProject).filter(ProductionProject.id.in_(project_ids)).all()} if project_ids else {}
 
-    alert_state_rows = (
-        db.query(GpsAlertState)
-        .filter(GpsAlertState.vehicle_id.in_(vehicle_ids))
-        .all()
-    )
-    alert_states = {}
-    for row in alert_state_rows:
-        alert_states.setdefault(row.vehicle_id, row)
+    # GpsAlertState.vehicle_id is legacy vehicles.id. Never query it with MES ids.
+    mes_to_legacy, legacy_to_mes = build_mes_legacy_vehicle_maps(db, vehicles)
+    alert_states = {}  # keyed by MesVehicle.id after unique plate mapping
+    legacy_alert_ids = list(mes_to_legacy.values())
+    if legacy_alert_ids:
+        alert_state_rows = (
+            db.query(GpsAlertState)
+            .filter(GpsAlertState.vehicle_id.in_(legacy_alert_ids))
+            .all()
+        )
+        for row in alert_state_rows:
+            mes_id = legacy_to_mes.get(int(row.vehicle_id))
+            if mes_id is None:
+                continue
+            alert_states.setdefault(mes_id, row)
 
     # Today's travelled distance in Uzbekistan local time.
     local_tz = ZoneInfo("Asia/Tashkent")
@@ -312,7 +343,12 @@ def tracking_fleet(driver_user_id:int|None=None,vehicle_id:int|None=None,trip_id
     # Weekly history is large. Reuse one pass for 45 seconds instead of
     # scanning it again for every open screen.
     daily_distance_km, weekly_distance_km = _cached_fleet_distances(
-        db, vehicles, week_start_utc, start_utc, now_utc
+        db,
+        vehicles,
+        week_start_utc,
+        start_utc,
+        now_utc,
+        legacy_to_mes=legacy_to_mes,
     )
 
     # Historical total distance is not recalculated on every fleet refresh.
