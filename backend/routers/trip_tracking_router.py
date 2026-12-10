@@ -26,7 +26,10 @@ from services.gps_fleet_metrics import (
     resolve_fleet_motion_status as _resolve_fleet_motion_status,
     utc_iso as _utc_iso,
 )
-from services.gps_vehicle_identity import build_mes_legacy_vehicle_maps
+from services.gps_vehicle_identity import (
+    build_mes_legacy_vehicle_maps,
+    resolve_legacy_vehicle_id,
+)
 from services.platform_administration import get_versioned_setting, put_versioned_setting
 from services.permissions import user_has_permission
 from services.trip_tracking import (
@@ -50,6 +53,25 @@ _DISTANCE_CACHE_TTL_SECONDS = 45.0
 
 def _distance_by_vehicle(rows, *, window_start=None):
     return _distance_by_vehicle_impl(rows, haversine_meters, window_start=window_start)
+
+
+def _gps_location_rows_for_mes_vehicle(db, mes_vehicle, start_utc, end_utc, *, end_exclusive=False):
+    """Read GpsLocation using plate-mapped legacy vehicles.id only.
+
+    Never query gps_locations with a MesVehicle.id. Unmapped vehicles return [].
+    """
+    legacy_id = resolve_legacy_vehicle_id(db, mes_vehicle.id)
+    if legacy_id is None:
+        return []
+    query = db.query(GpsLocation).filter(
+        GpsLocation.vehicle_id == legacy_id,
+        GpsLocation.recorded_at >= start_utc,
+    )
+    if end_exclusive:
+        query = query.filter(GpsLocation.recorded_at < end_utc)
+    else:
+        query = query.filter(GpsLocation.recorded_at <= end_utc)
+    return query.order_by(GpsLocation.recorded_at, GpsLocation.id).all()
 
 
 def _distance_cache_hit(cache_key):
@@ -386,22 +408,30 @@ def tracking_fleet(driver_user_id:int|None=None,vehicle_id:int|None=None,trip_id
         age_seconds=max(0,int((now-signal_at).total_seconds())) if signal_at else None
 
         status_reason = position_source
-        if not active_device:
-            display_status="unbound"
-            status_reason = "no_active_device" if device else "no_device"
+        if not device:
+            display_status = "unbound"
+            status_reason = "no_device"
         elif latest is None and physical_latest is None:
-            display_status="no_signal"
-            status_reason = "no_coordinates"
+            # Inactive binding without coordinates is still unbound; active
+            # binding without coordinates is no_signal.
+            if not active_device:
+                display_status = "unbound"
+                status_reason = "no_active_device"
+            else:
+                display_status = "no_signal"
+                status_reason = "no_coordinates"
         elif signal_at is None:
-            display_status="stale"
+            display_status = "stale"
             status_reason = "capture_time_missing"
-        elif age_seconds is None or age_seconds>policy["stale_threshold_seconds"]:
-            display_status="stale"
+        elif age_seconds is None or age_seconds > policy["stale_threshold_seconds"]:
+            display_status = "stale"
             status_reason = "signal_older_than_threshold"
         else:
             display_status, status_reason = _resolve_fleet_motion_status(
                 current_speed, moving_speed_kmh
             )
+            if not active_device:
+                status_reason = f"inactive_device_{status_reason}"
         if driver_user_id and driver_id!=driver_user_id:continue
 
         alert_state = alert_states.get(vehicle.id)
@@ -514,16 +544,7 @@ def tracking_history(
     if (end_utc - start_utc) > timedelta(days=31):
         raise HTTPException(422, detail={"code": "time_range_too_large"})
 
-    rows = (
-        db.query(GpsLocation)
-        .filter(
-            GpsLocation.vehicle_id == vehicle_id,
-            GpsLocation.recorded_at >= start_utc,
-            GpsLocation.recorded_at <= end_utc,
-        )
-        .order_by(GpsLocation.recorded_at, GpsLocation.id)
-        .all()
-    )
+    rows = _gps_location_rows_for_mes_vehicle(db, vehicle, start_utc, end_utc)
 
     distance_m = 0.0
     moving_seconds = 0.0
@@ -677,15 +698,12 @@ def tracking_history_daily(
             .replace(tzinfo=None)
         )
 
-        rows = (
-            db.query(GpsLocation)
-            .filter(
-                GpsLocation.vehicle_id == vehicle_id,
-                GpsLocation.recorded_at >= day_start_utc,
-                GpsLocation.recorded_at < day_end_utc,
-            )
-            .order_by(GpsLocation.recorded_at, GpsLocation.id)
-            .all()
+        rows = _gps_location_rows_for_mes_vehicle(
+            db,
+            vehicle,
+            day_start_utc,
+            day_end_utc,
+            end_exclusive=True,
         )
 
         distance_m = 0.0
@@ -834,18 +852,11 @@ def tracking_history_stops(
     # can be extended instead of creating a second stop record.
     processing_start = start_utc - timedelta(minutes=10)
 
-    rows = (
-        db.query(GpsLocation)
-        .filter(
-            GpsLocation.vehicle_id == vehicle_id,
-            GpsLocation.recorded_at >= processing_start,
-            GpsLocation.recorded_at <= end_utc,
-        )
-        .order_by(
-            GpsLocation.recorded_at,
-            GpsLocation.id,
-        )
-        .all()
+    rows = _gps_location_rows_for_mes_vehicle(
+        db,
+        vehicle,
+        processing_start,
+        end_utc,
     )
 
     detected = []
