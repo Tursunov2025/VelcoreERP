@@ -6,16 +6,17 @@ The monitor prefers `window.speechSynthesis` after a user unlock gesture that
 must fire a real `onstart` / audio `playing` event. UI must not show “voice
 working” until that confirmation.
 
-## HTML5 Audio fallback
+## HTML5 Audio fallback — current inventory
 
-Clips live at:
+**Shipped in this repository:** `9` clips under `uz/` and `9` clips under `ru/`
+(18 MP3 files total).
 
 ```
 /audio/gps-tv/uz/*.mp3
 /audio/gps-tv/ru/*.mp3
 ```
 
-### Keys
+### Required keys (present in both languages)
 
 - `moving.mp3`
 - `stopped.mp3`
@@ -43,6 +44,7 @@ real TV depends on the device speaker and browser autoplay policy.
 
 ### Status policy
 
-- If clips are missing, the UI must report audio fallback as **unavailable**.
-- Presence of files in this folder does **not** prove Smart TV playback works.
+- Clips are **present** in-repo as of the Smart TV GPS monitor branch.
+- If clips are later removed, the UI must report audio fallback as **unavailable**.
+- Presence of files does **not** prove Smart TV playback works on a real device.
 - Real-device verification is still required before claiming TV audio works.

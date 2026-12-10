@@ -575,8 +575,9 @@ export function createVoiceQueue({
       if (playResult && typeof playResult.then === "function") {
         playResult
           .then(() => {
-            // Some engines resolve play() before onplaying; treat as start.
-            if (!started) {
+            // play() fulfillment is not enough for unlock confirmation.
+            // Wait for onplaying (or timeout) when requireStart is set.
+            if (!requireStart && !started) {
               started = true;
               emitStatus({
                 playback: "playing",
@@ -584,7 +585,7 @@ export function createVoiceQueue({
                 playbackConfirmed: true,
                 lastError: null,
               });
-              if (requireStart) done({ ok: true, method: "audio" });
+              done({ ok: true, method: "audio", deferred: true });
             }
           })
           .catch((err) => {

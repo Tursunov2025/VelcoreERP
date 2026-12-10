@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { navItemAllowed, NAV_SECTIONS } from "../src/constants/workflow.js";
 import {
   canAccessGpsTracking,
@@ -33,6 +36,28 @@ import {
   pickVoiceForLang,
   waitForVoices,
 } from "../src/utils/gps/gpsTvVoice.js";
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+const REQUIRED_AUDIO_KEYS = [
+  "moving",
+  "stopped",
+  "stale",
+  "no_signal",
+  "unbound",
+  "offline",
+  "online",
+  "api_error",
+  "unlocked",
+];
+
+// --- shipped MP3 inventory (uz + ru, 9 each) ---
+for (const lang of ["uz", "ru"]) {
+  for (const key of REQUIRED_AUDIO_KEYS) {
+    const path = join(ROOT, "public", "audio", "gps-tv", lang, `${key}.mp3`);
+    assert.equal(existsSync(path), true, `missing audio asset: ${path}`);
+  }
+}
+assert.deepEqual([...GPS_TV_EXPECTED_AUDIO_KEYS], REQUIRED_AUDIO_KEYS);
 
 function makeUtteranceCtor() {
   return class FakeUtterance {
@@ -186,6 +211,98 @@ assert.equal((await voicesPromise).length, 1);
     unlockTimeoutMs: 200,
   });
   assert.equal(queue.getStatus().capability, GPS_TV_VOICE_CAPABILITY.none);
+  const status = await queue.unlock();
+  assert.equal(status.unlock, GPS_TV_UNLOCK_STATE.failed);
+  assert.equal(queue.isUnlocked(), false);
+  queue.dispose();
+}
+
+// speechSynthesis present but never fires onstart → must NOT become ready
+{
+  const speech = makeSpeech({
+    voices: [uzVoice],
+    speakImpl() {
+      // intentionally no onstart / onend
+    },
+  });
+  const queue = createVoiceQueue({
+    getSettings: () => ({ ...GPS_TV_DEFAULT_SETTINGS }),
+    speechSynthesis: speech,
+    SpeechSynthesisUtterance: makeUtteranceCtor(),
+    AudioCtor: null,
+    bundledAudio: false,
+    voicesTimeoutMs: 50,
+    unlockTimeoutMs: 150,
+  });
+  const status = await queue.unlock();
+  assert.equal(status.unlock, GPS_TV_UNLOCK_STATE.failed);
+  assert.equal(status.playbackConfirmed, false);
+  assert.equal(queue.isUnlocked(), false);
+  queue.dispose();
+}
+
+// Speech unavailable → HTML5 Audio fallback succeeds only after onplaying
+{
+  class WorkingAudio {
+    constructor(src) {
+      this.src = src;
+      this.onplaying = null;
+      this.onended = null;
+      this.onerror = null;
+    }
+    play() {
+      queueMicrotask(() => {
+        this.onplaying?.();
+        queueMicrotask(() => this.onended?.());
+      });
+      return Promise.resolve();
+    }
+    pause() {}
+  }
+  const queue = createVoiceQueue({
+    getSettings: () => ({
+      ...GPS_TV_DEFAULT_SETTINGS,
+      preferSpeechSynthesis: true,
+    }),
+    speechSynthesis: null,
+    SpeechSynthesisUtterance: null,
+    AudioCtor: WorkingAudio,
+    bundledAudio: true,
+    unlockTimeoutMs: 400,
+  });
+  assert.equal(queue.getStatus().speechAvailable, false);
+  assert.equal(queue.getStatus().audioAvailable, true);
+  const status = await queue.unlock();
+  assert.equal(status.unlock, GPS_TV_UNLOCK_STATE.ready);
+  assert.equal(status.method, "audio");
+  assert.equal(status.playbackConfirmed, true);
+  queue.dispose();
+}
+
+// play() resolves but onplaying never fires → unlock stays failed
+{
+  class PlayResolveOnlyAudio {
+    constructor() {
+      this.onplaying = null;
+      this.onended = null;
+      this.onerror = null;
+    }
+    play() {
+      return Promise.resolve();
+    }
+    pause() {}
+  }
+  const queue = createVoiceQueue({
+    getSettings: () => ({
+      ...GPS_TV_DEFAULT_SETTINGS,
+      preferSpeechSynthesis: false,
+    }),
+    speechSynthesis: null,
+    SpeechSynthesisUtterance: null,
+    AudioCtor: PlayResolveOnlyAudio,
+    bundledAudio: true,
+    unlockTimeoutMs: 150,
+  });
   const status = await queue.unlock();
   assert.equal(status.unlock, GPS_TV_UNLOCK_STATE.failed);
   assert.equal(queue.isUnlocked(), false);
