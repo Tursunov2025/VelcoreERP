@@ -140,29 +140,36 @@ def append_locations_for_session(db, session, points):
         newest_row=max(inserted,key=lambda x:(x.captured_at,x.id));session.latest_accuracy_m=newest_row.accuracy_m;session.latest_battery_level=newest_row.battery_level
         from services.trip_lifecycle import evaluate_gps_in_transit
         evaluate_gps_in_transit(db,newest_row)
-        # Best-effort mirror into GpsLocation for history/distance readers that
-        # still scan that table. MesTripLocation remains the session source of
-        # truth; fleet distance also merges MesTripLocation when GpsLocation is
-        # unavailable (FK to legacy vehicles.id may reject mes_vehicles ids).
+        # Mirror into GpsLocation only when a plate-proven legacy vehicles.id
+        # exists. Never write mes_vehicles.id into GpsLocation.vehicle_id.
         from services.gps_fleet import save_location
-        for row in sorted(inserted, key=lambda x: (x.captured_at, x.id)):
-            try:
-                with db.begin_nested():
-                    save_location(
-                        db,
-                        vehicle_id=session.vehicle_id,
-                        driver_id=None,
-                        latitude=float(row.latitude),
-                        longitude=float(row.longitude),
-                        speed=float(row.speed_kmh) if row.speed_kmh is not None else 0.0,
-                        battery_level=row.battery_level,
-                        recorded_at=row.captured_at,
+        from services.gps_vehicle_identity import resolve_legacy_vehicle_id
+        legacy_vehicle_id = resolve_legacy_vehicle_id(db, session.vehicle_id)
+        if legacy_vehicle_id is None:
+            _log.info(
+                "GpsLocation mirror skipped mes_vehicle_id=%s (no plate mapping)",
+                session.vehicle_id,
+            )
+        else:
+            for row in sorted(inserted, key=lambda x: (x.captured_at, x.id)):
+                try:
+                    with db.begin_nested():
+                        save_location(
+                            db,
+                            vehicle_id=legacy_vehicle_id,
+                            driver_id=None,
+                            latitude=float(row.latitude),
+                            longitude=float(row.longitude),
+                            speed=float(row.speed_kmh) if row.speed_kmh is not None else 0.0,
+                            battery_level=row.battery_level,
+                            recorded_at=row.captured_at,
+                        )
+                except IntegrityError:
+                    _log.warning(
+                        "GpsLocation mirror failed legacy_vehicle_id=%s mes_vehicle_id=%s",
+                        legacy_vehicle_id,
+                        session.vehicle_id,
                     )
-            except IntegrityError:
-                _log.warning(
-                    "GpsLocation mirror skipped vehicle_id=%s (schema FK mismatch)",
-                    session.vehicle_id,
-                )
     db.flush();return {"accepted":accepted,"duplicates":duplicates,"received_at":now,"latest":serialize_location(db.get(MesTripLatestLocation,session.trip_id))}
 
 def heartbeat(db,session_id,user,token,state,queued,accuracy,battery):

@@ -18,6 +18,12 @@ const STATUS = {
     color: "#eab308",
     icon: "🟡",
   },
+  speed_unknown: {
+    uz: "Tezlik noma’lum",
+    ru: "Скорость неизвестна",
+    color: "#0ea5e9",
+    icon: "🔵",
+  },
   stale: {
     uz: "Aloqa sust",
     ru: "Связь устарела",
@@ -45,6 +51,7 @@ const UI = {
     all: "Barchasi",
     moving: "Harakatda",
     stopped: "To‘xtagan",
+    speedUnknown: "Tezlik noma’lum",
     offline: "Aloqa yo‘q",
     search: "Mashina qidirish...",
     vehicles: "Mashinalar",
@@ -100,6 +107,7 @@ const UI = {
     all: "Все",
     moving: "В движении",
     stopped: "Стоит",
+    speedUnknown: "Скорость неизвестна",
     offline: "Нет связи",
     search: "Поиск автомобиля...",
     vehicles: "Автомобили",
@@ -156,12 +164,17 @@ const STATUS_REASON = {
   no_device: { uz: "Qurilma bog‘lanmagan", ru: "Устройство не привязано" },
   no_coordinates: { uz: "Koordinata yo‘q", ru: "Нет координат" },
   signal_older_than_threshold: { uz: "Signal eskirgan", ru: "Сигнал устарел" },
-  speed_unknown_assume_stopped: { uz: "Tezlik noma’lum", ru: "Скорость неизвестна" },
+  speed_unknown: { uz: "Tezlik noma’lum", ru: "Скорость неизвестна" },
   speed_above_threshold: { uz: "Harakatlanmoqda", ru: "В движении" },
   speed_at_or_below_threshold: { uz: "To‘xtagan", ru: "Стоит" },
+  capture_time_missing: { uz: "Capture vaqti yo‘q", ru: "Нет времени фиксации" },
   device_fresher_than_trip: { uz: "Qurilma signalidan", ru: "С сигнала устройства" },
   trip_latest: { uz: "Safar GPS dan", ru: "С GPS рейса" },
   device_cache: { uz: "Qurilma keshidan", ru: "Из кэша устройства" },
+  device_missing_capture_time: {
+    uz: "Qurilmada capture vaqti yo‘q",
+    ru: "У устройства нет времени фиксации",
+  },
   none: { uz: "Manba yo‘q", ru: "Нет источника" },
 };
 
@@ -750,6 +763,7 @@ export default function GpsMonitoringHubPage() {
       status: t.status,
       moving: STATUS.moving[lang],
       stopped: STATUS.stopped[lang],
+      speedUnknown: STATUS.speed_unknown[lang],
       stale: STATUS.stale[lang],
       noSignal: STATUS.no_signal[lang],
       unbound: STATUS.unbound[lang],
@@ -855,6 +869,7 @@ export default function GpsMonitoringHubPage() {
               ["all", t.all],
               ["moving", t.moving],
               ["stopped", t.stopped],
+              ["speed_unknown", t.speedUnknown],
               ["offline", t.offline],
             ].map(([value, label]) => (
               <button

@@ -197,16 +197,27 @@ class PhysicalTrackerIngestor:
 
             alert_state.updated_at = now
 
-            save_location(
-                db,
-                vehicle_id=device.vehicle_id,
-                driver_id=None,
-                latitude=latitude,
-                longitude=longitude,
-                speed=float(newest.get("speed_kmh") or 0),
-                battery_level=None,
-                recorded_at=captured_at,
-            )
+            # GpsLocation.vehicle_id is legacy vehicles.id. Only mirror when a
+            # plate match proves the same physical vehicle; never write MES ids.
+            from services.gps_vehicle_identity import resolve_legacy_vehicle_id
+
+            legacy_vehicle_id = resolve_legacy_vehicle_id(db, device.vehicle_id)
+            if legacy_vehicle_id is None:
+                logger.info(
+                    "GpsLocation mirror skipped mes_vehicle_id=%s (no plate mapping)",
+                    device.vehicle_id,
+                )
+            else:
+                save_location(
+                    db,
+                    vehicle_id=legacy_vehicle_id,
+                    driver_id=None,
+                    latitude=latitude,
+                    longitude=longitude,
+                    speed=float(newest.get("speed_kmh") or 0),
+                    battery_level=None,
+                    recorded_at=captured_at,
+                )
 
             db.commit()
 

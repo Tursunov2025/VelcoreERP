@@ -102,6 +102,11 @@ function sleep(ms) {
 // --- status / settings ---
 assert.equal(normalizeVehicleStatus("waiting"), "stopped");
 assert.equal(normalizeVehicleStatus("offline"), "stale");
+assert.equal(normalizeVehicleStatus("speed_unknown"), "speed_unknown");
+assert.equal(
+  computeFleetStats([{ status: "speed_unknown" }]).speed_unknown,
+  1
+);
 assert.equal(hasValidCoords({ latest: { latitude: null, longitude: 71.2 } }), false);
 assert.equal(vehiclePlate({ vehicle_id: 7 }), "#7");
 assert.equal(clampPollInterval(500), 3000);

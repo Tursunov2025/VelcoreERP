@@ -40,6 +40,7 @@ const ANNOUNCEMENT_TEXT = {
   uz: {
     moving: (plate) => `${plate} harakatga tushdi`,
     stopped: (plate) => `${plate} to‘xtadi`,
+    speed_unknown: (plate) => `${plate} tezligi noma’lum`,
     stale: (plate) => `${plate} aloqasi sustlashdi`,
     no_signal: (plate) => `${plate} signali yo‘q`,
     unbound: (plate) => `${plate} qurilma ulanmagan`,
@@ -51,6 +52,7 @@ const ANNOUNCEMENT_TEXT = {
   ru: {
     moving: (plate) => `${plate} начал движение`,
     stopped: (plate) => `${plate} остановился`,
+    speed_unknown: (plate) => `${plate}: скорость неизвестна`,
     stale: (plate) => `${plate}: связь устарела`,
     no_signal: (plate) => `${plate}: нет сигнала`,
     unbound: (plate) => `${plate}: устройство не привязано`,
@@ -315,6 +317,7 @@ export function createVoiceQueue({
     if (!cfg.voiceEnabled && item.key !== "unlocked") return false;
     if (item.key === "moving" && !cfg.announceMoving) return false;
     if (item.key === "stopped" && !cfg.announceStopped) return false;
+    if (item.key === "speed_unknown" && !cfg.announceStopped) return false;
     if (item.key === "stale" && !cfg.announceStale) return false;
     if (
       (item.key === "no_signal" || item.key === "unbound" || item.key === "offline") &&
