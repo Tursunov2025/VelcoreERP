@@ -1,4 +1,5 @@
 ﻿import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { api } from "../../api/client";
 import ErrorAlert from "../../components/ui/ErrorAlert";
 import LoadingSpinner from "../../components/ui/LoadingSpinner";
@@ -83,6 +84,11 @@ const UI = {
     noStops: "To‘xtashlar topilmadi",
     noHistory: "Tarix mavjud emas",
     refresh: "Yangilash",
+    tvMonitor: "TV Monitor",
+    noDistance: "Ma’lumot yo‘q",
+    odometer: "Odometr",
+    statusReason: "Status sababi",
+    lastContact: "Oxirgi aloqa",
     allStatuses: "Barcha holatlar",
     currentStop: "Hozirgi to‘xtash",
     stoppedSince: "To‘xtaganidan beri",
@@ -133,6 +139,11 @@ const UI = {
     noStops: "Остановки не найдены",
     noHistory: "История отсутствует",
     refresh: "Обновить",
+    tvMonitor: "TV Monitor",
+    noDistance: "Нет данных",
+    odometer: "Одометр",
+    statusReason: "Причина статуса",
+    lastContact: "Последний контакт",
     allStatuses: "Все статусы",
     currentStop: "Текущая остановка",
     stoppedSince: "Стоит с",
@@ -140,10 +151,46 @@ const UI = {
   },
 };
 
-function formatNumber(value) {
+const STATUS_REASON = {
+  no_active_device: { uz: "Faol qurilma yo‘q", ru: "Нет активного устройства" },
+  no_device: { uz: "Qurilma bog‘lanmagan", ru: "Устройство не привязано" },
+  no_coordinates: { uz: "Koordinata yo‘q", ru: "Нет координат" },
+  signal_older_than_threshold: { uz: "Signal eskirgan", ru: "Сигнал устарел" },
+  speed_unknown_assume_stopped: { uz: "Tezlik noma’lum", ru: "Скорость неизвестна" },
+  speed_above_threshold: { uz: "Harakatlanmoqda", ru: "В движении" },
+  speed_at_or_below_threshold: { uz: "To‘xtagan", ru: "Стоит" },
+  device_fresher_than_trip: { uz: "Qurilma signalidan", ru: "С сигнала устройства" },
+  trip_latest: { uz: "Safar GPS dan", ru: "С GPS рейса" },
+  device_cache: { uz: "Qurilma keshidan", ru: "Из кэша устройства" },
+  none: { uz: "Manba yo‘q", ru: "Нет источника" },
+};
+
+function formatNumber(value, { empty = "—" } = {}) {
+  if (value == null || value === "") return empty;
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric)) return empty;
   return new Intl.NumberFormat("ru-RU", {
     maximumFractionDigits: 1,
-  }).format(Number(value || 0));
+  }).format(numeric);
+}
+
+function formatDistanceKm(value, emptyLabel) {
+  if (value == null || value === "") return emptyLabel;
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric)) return emptyLabel;
+  return `${formatNumber(numeric)} km`;
+}
+
+function formatStatusReason(reason, lang) {
+  if (!reason) return "—";
+  const entry = STATUS_REASON[reason];
+  return entry?.[lang] || reason;
+}
+
+function resolveVehicleId(value) {
+  if (value == null) return null;
+  if (typeof value === "object") return value.vehicle_id ?? null;
+  return value;
 }
 
 function formatDateTime(value, lang = "uz") {
@@ -215,6 +262,7 @@ function StatusBadge({ vehicle, lang }) {
 
 function VehicleRow({ vehicle, selected, onClick, lang }) {
   const status = getStatus(vehicle);
+  const empty = lang === "ru" ? "Нет данных" : "Ma’lumot yo‘q";
 
   return (
     <button
@@ -236,6 +284,11 @@ function VehicleRow({ vehicle, selected, onClick, lang }) {
           <div className="truncate text-xs text-[var(--brand-muted)]">
             {vehicle.vehicle_model || vehicle.vehicle_type || "—"}
           </div>
+          {vehicle.status_reason ? (
+            <div className="mt-0.5 truncate text-[10px] text-[var(--brand-muted)]">
+              {formatStatusReason(vehicle.status_reason, lang)}
+            </div>
+          ) : null}
         </div>
 
         <span
@@ -247,21 +300,21 @@ function VehicleRow({ vehicle, selected, onClick, lang }) {
       <div className="mt-3 grid grid-cols-3 gap-2 text-center">
         <div className="rounded-lg bg-black/[0.03] p-1.5 dark:bg-white/[0.04]">
           <div className="text-xs font-bold">
-            {formatNumber(vehicle.daily_distance_km)}
+            {formatNumber(vehicle.daily_distance_km, { empty })}
           </div>
           <div className="text-[10px] text-[var(--brand-muted)]">km/{lang === "ru" ? "day" : "kun"}</div>
         </div>
 
         <div className="rounded-lg bg-black/[0.03] p-1.5 dark:bg-white/[0.04]">
           <div className="text-xs font-bold">
-            {formatNumber(vehicle.weekly_distance_km)}
+            {formatNumber(vehicle.weekly_distance_km, { empty })}
           </div>
           <div className="text-[10px] text-[var(--brand-muted)]">km/{lang === "ru" ? "week" : "hafta"}</div>
         </div>
 
         <div className="rounded-lg bg-black/[0.03] p-1.5 dark:bg-white/[0.04]">
           <div className="text-xs font-bold">
-            {formatNumber(vehicle.latest?.speed_kmh)}
+            {formatNumber(vehicle.latest?.speed_kmh, { empty })}
           </div>
           <div className="text-[10px] text-[var(--brand-muted)]">km/h</div>
         </div>
@@ -434,6 +487,7 @@ function DailyList({ rows, lang }) {
 }
 
 export default function GpsMonitoringHubPage() {
+  const navigate = useNavigate();
   const [lang, setLang] = useState("uz");
   const [fleet, setFleet] = useState([]);
   const [selectedId, setSelectedId] = useState(null);
@@ -672,7 +726,9 @@ export default function GpsMonitoringHubPage() {
     loadDaily();
   }, [selectedId, loadVehicleHistory, loadDaily]);
 
-  const selectVehicle = (id) => {
+  const selectVehicle = useCallback((value) => {
+    const id = resolveVehicleId(value);
+    if (id == null) return;
     selectedVehicleIdRef.current = id;
     setSelectedId(id);
 
@@ -683,7 +739,7 @@ export default function GpsMonitoringHubPage() {
     setDaily([]);
     setHistoryLoading(true);
     setTab("history");
-  };
+  }, []);
 
   const markerLabels = useMemo(
     () => ({
@@ -692,8 +748,13 @@ export default function GpsMonitoringHubPage() {
       trip: t.trip,
       lastSignal: t.lastSignal,
       status: t.status,
+      moving: STATUS.moving[lang],
+      stopped: STATUS.stopped[lang],
+      stale: STATUS.stale[lang],
+      noSignal: STATUS.no_signal[lang],
+      unbound: STATUS.unbound[lang],
     }),
-    [t]
+    [t, lang]
   );
 
   const status = selectedVehicle ? getStatus(selectedVehicle) : null;
@@ -736,6 +797,14 @@ export default function GpsMonitoringHubPage() {
               🇷🇺 RU
             </button>
           </div>
+
+          <button
+            type="button"
+            onClick={() => navigate("/logistics/gps/monitor")}
+            className="rounded-xl border border-[var(--brand-border)] bg-[var(--brand-card)] px-4 py-2 text-sm font-bold"
+          >
+            🖥️ {t.tvMonitor}
+          </button>
 
           <button
             type="button"
@@ -887,33 +956,47 @@ export default function GpsMonitoringHubPage() {
               <div className="mt-4 grid grid-cols-2 gap-2">
                 <DetailMetric
                   label={t.todayDistance}
-                  value={`${formatNumber(
-                    selectedVehicle.daily_distance_km
-                  )} km`}
+                  value={formatDistanceKm(
+                    selectedVehicle.daily_distance_km,
+                    t.noDistance
+                  )}
                   icon="📅"
                 />
 
                 <DetailMetric
                   label={t.weekDistance}
-                  value={`${formatNumber(
-                    selectedVehicle.weekly_distance_km
-                  )} km`}
+                  value={formatDistanceKm(
+                    selectedVehicle.weekly_distance_km,
+                    t.noDistance
+                  )}
                   icon="📊"
                 />
 
                 <DetailMetric
                   label={t.totalDistanceLabel}
-                  value={`${formatNumber(
-                    selectedVehicle.total_distance_km
-                  )} km`}
+                  value={formatDistanceKm(
+                    selectedVehicle.total_distance_km,
+                    t.noDistance
+                  )}
                   icon="🛣️"
                 />
 
                 <DetailMetric
+                  label={t.odometer}
+                  value={formatDistanceKm(
+                    selectedVehicle.odometer_km,
+                    t.noDistance
+                  )}
+                  icon="🔢"
+                />
+
+                <DetailMetric
                   label={t.speed}
-                  value={`${formatNumber(
-                    selectedVehicle.latest?.speed_kmh
-                  )} km/h`}
+                  value={
+                    selectedVehicle.latest?.speed_kmh == null
+                      ? t.noData
+                      : `${formatNumber(selectedVehicle.latest.speed_kmh)} km/h`
+                  }
                   icon="⚡"
                 />
               </div>
@@ -928,7 +1011,16 @@ export default function GpsMonitoringHubPage() {
                 <DetailMetric
                   label={t.phone}
                   value={selectedVehicle.driver_phone}
-                  icon="вЋпёЏ"
+                  icon="📞"
+                />
+
+                <DetailMetric
+                  label={t.statusReason}
+                  value={formatStatusReason(
+                    selectedVehicle.status_reason,
+                    lang
+                  )}
+                  icon="ℹ️"
                 />
 
                 <DetailMetric
@@ -939,6 +1031,12 @@ export default function GpsMonitoringHubPage() {
                     lang
                   )}
                   icon="📍"
+                />
+
+                <DetailMetric
+                  label={t.lastContact}
+                  value={formatDateTime(selectedVehicle.last_contact_at, lang)}
+                  icon="📡"
                 />
 
                 <DetailMetric

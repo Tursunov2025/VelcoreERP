@@ -16,9 +16,15 @@ class PhysicalTrackerError(RuntimeError):
 
 
 def resolve_device(db, identifier: str):
-    device = db.query(MesGpsDevice).filter_by(device_identifier=identifier).first()
+    # Match logistics_master_data normalization (strip + uppercase) so wire IDs
+    # with different casing still resolve to the bound MesGpsDevice row.
+    normalized = str(identifier or "").strip().upper()
+    device = (
+        db.query(MesGpsDevice).filter_by(device_identifier=normalized).first()
+        or db.query(MesGpsDevice).filter_by(device_identifier=identifier).first()
+    )
     if not device:
-        logger.warning("Rejected unknown physical tracker identifier suffix=%s", identifier[-4:])
+        logger.warning("Rejected unknown physical tracker identifier suffix=%s", (normalized or "?")[-4:])
         raise PhysicalTrackerError("unknown GPS device")
     if device.status != "active":
         raise PhysicalTrackerError("GPS device is inactive")
