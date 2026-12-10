@@ -197,7 +197,7 @@ function popupHtml(marker, labels = {}) {
   `;
 }
 
-function markerIcon(marker) {
+function markerIcon(marker, { dark = false } = {}) {
   const status = marker.status || "unbound";
   const color = COLORS[status] || COLORS.unbound;
 
@@ -210,6 +210,11 @@ function markerIcon(marker) {
     marker.latest?.speed_kmh != null
       ? `${Number(marker.latest.speed_kmh).toFixed(0)} km/h`
       : "";
+
+  const labelBg = dark ? "#0b1220" : "#ffffff";
+  const labelFg = dark ? "#e2e8f0" : "#0f172a";
+  const mutedFg = dark ? "#94a3b8" : "#64748b";
+  const pinBorder = dark ? "#0b1220" : "#ffffff";
 
   return L.divIcon({
     className: "velcore-gps-marker",
@@ -228,8 +233,8 @@ function markerIcon(marker) {
           left:50%;
           transform:translateX(-50%);
           white-space:nowrap;
-          background:#ffffff;
-          color:#0f172a;
+          background:${labelBg};
+          color:${labelFg};
           border:1px solid ${color};
           border-radius:7px;
           padding:3px 7px;
@@ -247,7 +252,7 @@ function markerIcon(marker) {
                   display:block;
                   font-size:10px;
                   font-weight:600;
-                  color:#64748b;
+                  color:${mutedFg};
                   text-align:center;
                   margin-top:1px;
                 ">${escapeHtml(speed)}</span>`
@@ -260,7 +265,7 @@ function markerIcon(marker) {
           height:18px;
           border-radius:50%;
           background:${color};
-          border:3px solid #ffffff;
+          border:3px solid ${pinBorder};
           box-shadow:
             0 0 0 2px ${color}55,
             0 3px 8px rgba(0,0,0,.30);
@@ -284,6 +289,15 @@ function markerIcon(marker) {
   });
 }
 
+function cancelMarkerAnimations(markerMap) {
+  markerMap.forEach((leafletMarker) => {
+    if (leafletMarker?._velcoreAnimationFrame) {
+      cancelAnimationFrame(leafletMarker._velcoreAnimationFrame);
+      leafletMarker._velcoreAnimationFrame = null;
+    }
+  });
+}
+
 export default function FleetMap({
   markers = [],
   route = [],
@@ -292,6 +306,14 @@ export default function FleetMap({
   onSelect,
   labels = {},
   height = "520px",
+  minHeight = "420px",
+  className = "",
+  style = null,
+  dark = false,
+  followSelected = false,
+  fitAllToken = 0,
+  openPopupOnSelect = true,
+  onMapInteract = null,
 }) {
   const containerRef = useRef(null);
   const mapRef = useRef(null);
@@ -300,7 +322,14 @@ export default function FleetMap({
   const markerRefs = useRef(new Map());
   const lastFocusPointRef = useRef(null);
   const lastCenteredVehicleRef = useRef(null);
+  const lastFollowCoordRef = useRef(null);
+  const lastFitAllTokenRef = useRef(fitAllToken);
   const initializedViewRef = useRef(false);
+  const onMapInteractRef = useRef(onMapInteract);
+
+  useEffect(() => {
+    onMapInteractRef.current = onMapInteract;
+  }, [onMapInteract]);
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
@@ -318,13 +347,26 @@ export default function FleetMap({
     markerLayerRef.current = L.layerGroup().addTo(map);
     routeLayerRef.current = L.layerGroup().addTo(map);
 
+    const notifyInteract = () => {
+      if (typeof onMapInteractRef.current === "function") {
+        onMapInteractRef.current();
+      }
+    };
+
+    map.on("dragstart", notifyInteract);
+    map.on("zoomstart", notifyInteract);
+
     mapRef.current = map;
 
-    setTimeout(() => {
+    const sizeTimer = setTimeout(() => {
       map.invalidateSize();
     }, 100);
 
     return () => {
+      clearTimeout(sizeTimer);
+      map.off("dragstart", notifyInteract);
+      map.off("zoomstart", notifyInteract);
+      cancelMarkerAnimations(markerRefs.current);
       map.remove();
       markerRefs.current.clear();
       mapRef.current = null;
@@ -332,6 +374,13 @@ export default function FleetMap({
       routeLayerRef.current = null;
     };
   }, []);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    const sizeTimer = setTimeout(() => map.invalidateSize(), 80);
+    return () => clearTimeout(sizeTimer);
+  }, [height, className]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -360,7 +409,7 @@ export default function FleetMap({
 
       if (!leafletMarker) {
         leafletMarker = L.marker([lat, lng], {
-          icon: markerIcon(item),
+          icon: markerIcon(item, { dark }),
           zIndexOffset: selected ? 10000 : 1000,
         });
 
@@ -372,7 +421,7 @@ export default function FleetMap({
         markerRefs.current.set(vehicleId, leafletMarker);
       } else {
         animateMarker(leafletMarker, [lat, lng], 4500);
-        leafletMarker.setIcon(markerIcon(item));
+        leafletMarker.setIcon(markerIcon(item, { dark }));
         leafletMarker.setZIndexOffset(selected ? 10000 : 1000);
       }
 
@@ -381,7 +430,7 @@ export default function FleetMap({
         closeButton: true,
       });
 
-      if (selected && !leafletMarker.isPopupOpen()) {
+      if (openPopupOnSelect && selected && !leafletMarker.isPopupOpen()) {
         leafletMarker.openPopup();
       }
 
@@ -419,7 +468,7 @@ export default function FleetMap({
 
     if (validRoute.length >= 2) {
       L.polyline(validRoute, {
-        color: "rgb(37,99,235)",
+        color: dark ? "#38bdf8" : "rgb(37,99,235)",
         weight: 5,
         opacity: 0.75,
         lineJoin: "round",
@@ -435,7 +484,28 @@ export default function FleetMap({
         )
       : null;
 
-    // Do not recenter on live refresh.
+    if (selectedVehicleId == null) {
+      lastCenteredVehicleRef.current = null;
+      lastFollowCoordRef.current = null;
+    }
+
+    if (fitAllToken !== lastFitAllTokenRef.current) {
+      lastFitAllTokenRef.current = fitAllToken;
+      if (bounds.length === 1) {
+        map.setView(bounds[0], Math.max(map.getZoom(), 13), { animate: true });
+        initializedViewRef.current = true;
+      } else if (bounds.length > 1) {
+        map.fitBounds(bounds, {
+          padding: [48, 48],
+          maxZoom: 14,
+          animate: true,
+        });
+        initializedViewRef.current = true;
+      }
+      return;
+    }
+
+    // Initial selection or newly selected vehicle: center once.
     if (
       selected &&
       String(lastCenteredVehicleRef.current) !==
@@ -451,8 +521,26 @@ export default function FleetMap({
       );
 
       lastCenteredVehicleRef.current = selectedVehicleId;
+      lastFollowCoordRef.current = `${selected.latest.latitude}:${selected.latest.longitude}`;
       initializedViewRef.current = true;
       return;
+    }
+
+    // Auto-follow: pan without resetting zoom on every poll.
+    if (followSelected && selected) {
+      const coordKey = `${Number(selected.latest.latitude).toFixed(5)}:${Number(
+        selected.latest.longitude
+      ).toFixed(5)}`;
+      if (lastFollowCoordRef.current !== coordKey) {
+        map.panTo(
+          [
+            Number(selected.latest.latitude),
+            Number(selected.latest.longitude),
+          ],
+          { animate: true, duration: 0.9 }
+        );
+        lastFollowCoordRef.current = coordKey;
+      }
     }
 
     if (!initializedViewRef.current && !selectedVehicleId) {
@@ -491,18 +579,31 @@ export default function FleetMap({
         lastFocusPointRef.current = focusKey;
       }
     }
-  }, [markers, route, selectedVehicleId, focusPoint, onSelect, labels]);
+  }, [
+    markers,
+    route,
+    selectedVehicleId,
+    focusPoint,
+    onSelect,
+    labels,
+    dark,
+    followSelected,
+    fitAllToken,
+    openPopupOnSelect,
+  ]);
 
   return (
     <div
       ref={containerRef}
+      className={className}
       style={{
         width: "100%",
         height,
-        minHeight: "420px",
-        borderRadius: "14px",
+        minHeight,
+        borderRadius: dark ? "0" : "14px",
         overflow: "hidden",
-        background: "#e2e8f0",
+        background: dark ? "#0b1220" : "#e2e8f0",
+        ...(style || {}),
       }}
     />
   );

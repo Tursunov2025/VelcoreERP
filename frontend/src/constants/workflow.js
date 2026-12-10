@@ -247,6 +247,7 @@ export const NAV_SECTIONS = [
       { path: "/logistics/transport", iconKey: "transport", permission: "export_view" },
       { path: "/logistics/drivers", iconKey: "drivers", permission: "export_view" },
       { path: "/logistics/gps", iconKey: "gpsMonitoring", permission: "export_view" },
+      { path: "/logistics/gps/monitor", iconKey: "gpsTvMonitor", permission: "export_view" },
       { path: "/logistics/gps/tasks", iconKey: "gpsTasks", permission: "export_view" },
       { path: "/logistics/delivery-history", iconKey: "deliveryHistory", permission: "export_view" },
     ],

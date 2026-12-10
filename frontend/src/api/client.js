@@ -879,19 +879,22 @@ export const api = {
     return request(`/mes/finished-logistics/tracking/fleet${query}`, options);
   },
 
-  gpsTrackingHistory: (vehicleId, from, to) =>
+  gpsTrackingHistory: (vehicleId, from, to, options = {}) =>
     request(
-      `/mes/finished-logistics/tracking/history?vehicle_id=${encodeURIComponent(vehicleId)}&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`
+      `/mes/finished-logistics/tracking/history?vehicle_id=${encodeURIComponent(vehicleId)}&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
+      options
     ),
 
-  gpsTrackingHistoryDaily: (vehicleId, fromDate, toDate) =>
+  gpsTrackingHistoryDaily: (vehicleId, fromDate, toDate, options = {}) =>
     request(
-      `/mes/finished-logistics/tracking/history/daily?vehicle_id=${encodeURIComponent(vehicleId)}&from_date=${encodeURIComponent(fromDate)}&to_date=${encodeURIComponent(toDate)}`
+      `/mes/finished-logistics/tracking/history/daily?vehicle_id=${encodeURIComponent(vehicleId)}&from_date=${encodeURIComponent(fromDate)}&to_date=${encodeURIComponent(toDate)}`,
+      options
     ),
 
-  gpsTrackingHistoryStops: (vehicleId, from, to, minStopSeconds = 300) =>
+  gpsTrackingHistoryStops: (vehicleId, from, to, minStopSeconds = 300, options = {}) =>
     request(
-      `/mes/finished-logistics/tracking/history/stops?vehicle_id=${encodeURIComponent(vehicleId)}&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&min_stop_seconds=${encodeURIComponent(minStopSeconds)}`
+      `/mes/finished-logistics/tracking/history/stops?vehicle_id=${encodeURIComponent(vehicleId)}&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&min_stop_seconds=${encodeURIComponent(minStopSeconds)}`,
+      options
     ),
   gpsTransportSuggestions: () => request("/gps/suggestions/transports"),
   gpsImportFromTransports: () =>

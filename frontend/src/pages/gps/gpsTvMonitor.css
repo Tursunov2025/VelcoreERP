@@ -1,0 +1,384 @@
+.gps-tv-monitor {
+  --gps-tv-bg: #070b14;
+  --gps-tv-panel: #0f172a;
+  --gps-tv-panel-2: #111827;
+  --gps-tv-border: #1e293b;
+  --gps-tv-text: #e2e8f0;
+  --gps-tv-muted: #94a3b8;
+  --gps-tv-accent: #38bdf8;
+  --gps-tv-danger: #ef4444;
+  --gps-tv-ok: #22c55e;
+  --gps-tv-warn: #eab308;
+  color: var(--gps-tv-text);
+  background:
+    radial-gradient(1200px 600px at 10% -10%, rgba(56, 189, 248, 0.12), transparent 55%),
+    radial-gradient(900px 500px at 100% 0%, rgba(34, 197, 94, 0.08), transparent 50%),
+    var(--gps-tv-bg);
+  width: 100vw;
+  height: 100vh;
+  max-height: 100dvh;
+  overflow: hidden;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  font-family: "Segoe UI", "Noto Sans", "DejaVu Sans", sans-serif;
+}
+
+.gps-tv-monitor * {
+  box-sizing: border-box;
+}
+
+.gps-tv-monitor:focus {
+  outline: none;
+}
+
+.gps-tv-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.55rem 1rem;
+  border-bottom: 1px solid var(--gps-tv-border);
+  background: rgba(15, 23, 42, 0.92);
+  min-height: 3.25rem;
+}
+
+.gps-tv-brand {
+  display: flex;
+  align-items: baseline;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.gps-tv-brand h1 {
+  margin: 0;
+  font-size: clamp(1rem, 1.6vw, 1.35rem);
+  font-weight: 800;
+  letter-spacing: 0.02em;
+}
+
+.gps-tv-brand span {
+  color: var(--gps-tv-muted);
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+
+.gps-tv-status-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  justify-content: flex-end;
+}
+
+.gps-tv-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  border: 1px solid var(--gps-tv-border);
+  background: var(--gps-tv-panel-2);
+  border-radius: 0.55rem;
+  padding: 0.28rem 0.55rem;
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.gps-tv-pill .dot {
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 999px;
+  display: inline-block;
+}
+
+.gps-tv-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(240px, 22vw);
+  min-height: 0;
+  height: 100%;
+}
+
+.gps-tv-map-wrap {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  border-right: 1px solid var(--gps-tv-border);
+}
+
+.gps-tv-side {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-height: 0;
+  background: rgba(15, 23, 42, 0.95);
+}
+
+.gps-tv-stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.45rem;
+  padding: 0.65rem;
+  border-bottom: 1px solid var(--gps-tv-border);
+}
+
+.gps-tv-stat {
+  border: 1px solid var(--gps-tv-border);
+  border-radius: 0.55rem;
+  padding: 0.45rem 0.55rem;
+  background: #0b1220;
+}
+
+.gps-tv-stat .label {
+  color: var(--gps-tv-muted);
+  font-size: 0.68rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.gps-tv-stat .value {
+  margin-top: 0.15rem;
+  font-size: 1.15rem;
+  font-weight: 800;
+}
+
+.gps-tv-list {
+  overflow: auto;
+  min-height: 0;
+  padding: 0.45rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.gps-tv-row {
+  width: 100%;
+  text-align: left;
+  border: 1px solid var(--gps-tv-border);
+  background: #0b1220;
+  color: inherit;
+  border-radius: 0.55rem;
+  padding: 0.55rem 0.6rem;
+  cursor: pointer;
+}
+
+.gps-tv-row:focus-visible,
+.gps-tv-btn:focus-visible,
+.gps-tv-settings input:focus-visible,
+.gps-tv-settings select:focus-visible,
+.gps-tv-settings button:focus-visible {
+  outline: 2px solid var(--gps-tv-accent);
+  outline-offset: 2px;
+}
+
+.gps-tv-row.is-focused {
+  border-color: var(--gps-tv-accent);
+  box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.35);
+}
+
+.gps-tv-row.is-selected {
+  background: rgba(56, 189, 248, 0.08);
+}
+
+.gps-tv-row .plate {
+  font-weight: 800;
+  font-size: 0.92rem;
+}
+
+.gps-tv-row .meta {
+  margin-top: 0.2rem;
+  color: var(--gps-tv-muted);
+  font-size: 0.72rem;
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.gps-tv-bottom {
+  border-top: 1px solid var(--gps-tv-border);
+  background: rgba(15, 23, 42, 0.96);
+  min-height: 5.5rem;
+  max-height: 18vh;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.75rem;
+  padding: 0.45rem 0.75rem 0.55rem;
+}
+
+.gps-tv-events {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.gps-tv-events h2 {
+  margin: 0 0 0.3rem;
+  font-size: 0.75rem;
+  color: var(--gps-tv-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.gps-tv-event-strip {
+  display: flex;
+  gap: 0.45rem;
+  overflow-x: auto;
+  padding-bottom: 0.15rem;
+}
+
+.gps-tv-event {
+  flex: 0 0 auto;
+  border: 1px solid var(--gps-tv-border);
+  border-radius: 0.5rem;
+  background: #0b1220;
+  padding: 0.35rem 0.55rem;
+  font-size: 0.78rem;
+  white-space: nowrap;
+}
+
+.gps-tv-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  align-content: flex-start;
+  justify-content: flex-end;
+  max-width: 42vw;
+}
+
+.gps-tv-btn {
+  border: 1px solid var(--gps-tv-border);
+  background: #111827;
+  color: var(--gps-tv-text);
+  border-radius: 0.5rem;
+  padding: 0.4rem 0.65rem;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.gps-tv-btn.is-active {
+  border-color: var(--gps-tv-accent);
+  color: var(--gps-tv-accent);
+}
+
+.gps-tv-btn.is-warn {
+  border-color: var(--gps-tv-warn);
+  color: var(--gps-tv-warn);
+}
+
+.gps-tv-btn.is-danger {
+  border-color: var(--gps-tv-danger);
+  color: #fecaca;
+}
+
+.gps-tv-banner {
+  position: absolute;
+  z-index: 500;
+  left: 0.75rem;
+  right: 0.75rem;
+  top: 0.75rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  pointer-events: none;
+}
+
+.gps-tv-banner > * {
+  pointer-events: auto;
+}
+
+.gps-tv-banner-item {
+  border-radius: 0.5rem;
+  padding: 0.4rem 0.65rem;
+  font-size: 0.8rem;
+  font-weight: 700;
+  border: 1px solid transparent;
+}
+
+.gps-tv-banner-item.error {
+  background: rgba(127, 29, 29, 0.92);
+  border-color: #ef4444;
+}
+
+.gps-tv-banner-item.warn {
+  background: rgba(120, 53, 15, 0.92);
+  border-color: #f97316;
+}
+
+.gps-tv-banner-item.ok {
+  background: rgba(20, 83, 45, 0.92);
+  border-color: #22c55e;
+}
+
+.gps-tv-settings {
+  position: absolute;
+  z-index: 600;
+  right: 0.75rem;
+  bottom: 0.75rem;
+  width: min(360px, calc(100% - 1.5rem));
+  border: 1px solid var(--gps-tv-border);
+  border-radius: 0.75rem;
+  background: rgba(15, 23, 42, 0.98);
+  padding: 0.85rem;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
+}
+
+.gps-tv-settings h3 {
+  margin: 0 0 0.65rem;
+  font-size: 0.95rem;
+}
+
+.gps-tv-settings .row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.45rem;
+  font-size: 0.8rem;
+}
+
+.gps-tv-settings input[type="number"],
+.gps-tv-settings select {
+  background: #0b1220;
+  color: var(--gps-tv-text);
+  border: 1px solid var(--gps-tv-border);
+  border-radius: 0.4rem;
+  padding: 0.25rem 0.4rem;
+  width: 7rem;
+}
+
+.gps-tv-help {
+  margin-top: 0.55rem;
+  color: var(--gps-tv-muted);
+  font-size: 0.72rem;
+  line-height: 1.35;
+}
+
+.gps-tv-empty {
+  color: var(--gps-tv-muted);
+  font-size: 0.85rem;
+  padding: 1rem;
+  text-align: center;
+}
+
+@media (max-width: 1100px) {
+  .gps-tv-body {
+    grid-template-columns: minmax(0, 1fr) minmax(210px, 28vw);
+  }
+}
+
+@media (max-width: 900px) {
+  .gps-tv-body {
+    grid-template-columns: 1fr;
+    grid-template-rows: minmax(0, 1fr) minmax(160px, 32vh);
+  }
+
+  .gps-tv-map-wrap {
+    border-right: 0;
+    border-bottom: 1px solid var(--gps-tv-border);
+  }
+
+  .gps-tv-bottom {
+    grid-template-columns: 1fr;
+    max-height: none;
+  }
+
+  .gps-tv-controls {
+    max-width: none;
+    justify-content: flex-start;
+  }
+}
