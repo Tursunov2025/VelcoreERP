@@ -1,15 +1,21 @@
 # GPS Smart TV audio fallback pack
 
-The TV monitor prefers `window.speechSynthesis`.
+## Preferred path
 
-Optional HTML5 Audio fallback clips are expected here:
+The monitor prefers `window.speechSynthesis` after a user unlock gesture that
+must fire a real `onstart` / audio `playing` event. UI must not show “voice
+working” until that confirmation.
+
+## HTML5 Audio fallback
+
+Clips live at:
 
 ```
 /audio/gps-tv/uz/*.mp3
 /audio/gps-tv/ru/*.mp3
 ```
 
-## Required keys (currently missing)
+### Keys
 
 - `moving.mp3`
 - `stopped.mp3`
@@ -21,7 +27,22 @@ Optional HTML5 Audio fallback clips are expected here:
 - `api_error.mp3`
 - `unlocked.mp3`
 
-No binary clips are shipped in this repository yet. Until files are added, the
-monitor falls back to speechSynthesis after a user unlock gesture.
+### Source and license
 
-Smart TV silent/autoplay unlock is **not** claimed to work without real-device testing.
+| Field | Value |
+| --- | --- |
+| Generator | `espeak-ng` 1.51 (via `frontend/scripts/generate-gps-tv-audio.sh`) |
+| Voices | `uz`, `ru` |
+| Encoder | `ffmpeg` + `libmp3lame` |
+| Engine license | **GPL-3.0-or-later** (espeak-ng) |
+| Clip use | Internal Velcore ERP Smart TV announcements only |
+| Regenerated | Run `bash frontend/scripts/generate-gps-tv-audio.sh` |
+
+These are synthetic TTS clips, not commercial studio voiceovers. Quality on a
+real TV depends on the device speaker and browser autoplay policy.
+
+### Status policy
+
+- If clips are missing, the UI must report audio fallback as **unavailable**.
+- Presence of files in this folder does **not** prove Smart TV playback works.
+- Real-device verification is still required before claiming TV audio works.

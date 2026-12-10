@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Navigate } from "react-router-dom";
 import { api } from "../../api/client";
 import FleetMap from "../../components/gps/FleetMap";
+import LoadingSpinner from "../../components/ui/LoadingSpinner";
+import { useAuth } from "../../context/AuthContext";
 import {
   loadGpsTvSettings,
   saveGpsTvSettings,
@@ -17,11 +20,15 @@ import {
   normalizeVehicleStatus,
   vehiclePlate,
 } from "../../utils/gps/gpsTvStatus";
+import { canAccessGpsTracking } from "../../utils/gps/gpsTvAccess";
 import {
+  GPS_TV_BUNDLED_AUDIO,
   GPS_TV_EXPECTED_AUDIO_KEYS,
+  GPS_TV_UNLOCK_STATE,
   GPS_TV_VOICE_PRIORITY,
   createVoiceQueue,
   audioAssetPath,
+  hasBundledAudioPack,
 } from "../../utils/gps/gpsTvVoice";
 import "./gpsTvMonitor.css";
 
@@ -37,8 +44,16 @@ const UI = {
     unbound: "Ulanmagan",
     events: "Hodisalar",
     unlockVoice: "Ovozni ochish",
-    voiceOn: "Ovoz yoqilgan",
-    voiceOff: "Ovoz o‘chiq",
+    voiceUnlocking: "Ovoz sinovdan o‘tmoqda…",
+    voiceReady: "Ovoz tasdiqlandi",
+    voiceFailed: "Ovoz ishlamadi",
+    voiceCapabilitySpeech: "Speech API bor",
+    voiceCapabilityNoSpeech: "Speech API yo‘q",
+    voiceCapabilityAudio: "Audio pack bor",
+    voiceCapabilityNoAudio: "Audio pack yo‘q",
+    voiceCapabilityNone: "Ovoz API yo‘q",
+    voiceOn: "E’lonlar ON",
+    voiceOff: "E’lonlar OFF",
     followOn: "Kuzatish ON",
     followOff: "Kuzatish OFF",
     fitAll: "Hammasi",
@@ -51,16 +66,19 @@ const UI = {
     apiError: "API xato",
     noVehicles: "Transport yo‘q",
     noCoords: "Koordinata yo‘q",
+    noAccess: "GPS kuzatuv ruxsati yo‘q",
     poll: "So‘rov oralig‘i (ms)",
     lang: "Ovoz tili",
     trail: "Tarix izi",
     announce: "E’lonlar",
     close: "Yopish",
     help: "Pult: ↑↓ tanlash, Enter tanlash/ovoz, Esc sozlama/tozalash, F hammasi, A kuzatish, S sozlama. To‘liq ekran — foydalanuvchi gesti kerak.",
+    audioPackReady:
+      "HTML5 Audio pack mavjud (espeak-ng GPL). Real TV ijrosi hali tasdiqlanmagan.",
     audioMissing:
-      "HTML5 Audio kliplar yo‘q — speechSynthesis ishlatiladi. Fayllar: /audio/gps-tv/{uz|ru}/*.mp3",
+      "HTML5 Audio kliplar yo‘q — faqat speechSynthesis uriniladi.",
     untestedAudio:
-      "Smart TV ovozi real qurilmada tekshirilmagan; silent speech unlock kafolatlanmaydi.",
+      "Smart TV ovozi real qurilmada tekshirilmagan; silent unlock va ‘ovoz ishlayapti’ da’vo qilinmaydi.",
     status: {
       moving: "Harakatda",
       stopped: "To‘xtagan",
@@ -80,8 +98,16 @@ const UI = {
     unbound: "Не привязан",
     events: "События",
     unlockVoice: "Включить голос",
-    voiceOn: "Голос вкл.",
-    voiceOff: "Голос выкл.",
+    voiceUnlocking: "Проверка голоса…",
+    voiceReady: "Голос подтверждён",
+    voiceFailed: "Голос не сработал",
+    voiceCapabilitySpeech: "Speech API есть",
+    voiceCapabilityNoSpeech: "Speech API нет",
+    voiceCapabilityAudio: "Audio pack есть",
+    voiceCapabilityNoAudio: "Audio pack нет",
+    voiceCapabilityNone: "Нет голосового API",
+    voiceOn: "Оповещения ON",
+    voiceOff: "Оповещения OFF",
     followOn: "Слежение ON",
     followOff: "Слежение OFF",
     fitAll: "Все",
@@ -94,16 +120,19 @@ const UI = {
     apiError: "Ошибка API",
     noVehicles: "Нет транспорта",
     noCoords: "Нет координат",
+    noAccess: "Нет права GPS-мониторинга",
     poll: "Интервал опроса (ms)",
     lang: "Язык голоса",
     trail: "След истории",
     announce: "Оповещения",
     close: "Закрыть",
     help: "Пульт: ↑↓ выбор, Enter выбор/голос, Esc настройки/сброс, F все, A слежение, S настройки. Полный экран — нужен жест пользователя.",
+    audioPackReady:
+      "Есть HTML5 Audio pack (espeak-ng GPL). Воспроизведение на TV не подтверждено.",
     audioMissing:
-      "Клипы HTML5 Audio отсутствуют — используется speechSynthesis. Файлы: /audio/gps-tv/{uz|ru}/*.mp3",
+      "Клипы HTML5 Audio отсутствуют — только speechSynthesis.",
     untestedAudio:
-      "Голос на Smart TV не проверен на реальном устройстве; silent unlock не гарантируется.",
+      "Голос на Smart TV не проверен; silent unlock и «голос работает» не заявляются.",
     status: {
       moving: "В движении",
       stopped: "Стоит",
@@ -130,6 +159,9 @@ function eventLabel(event, lang) {
 }
 
 export default function GpsTvMonitorPage() {
+  const { permissions, isAdmin, loading: authLoading, isLoggedIn } = useAuth();
+  const allowed = canAccessGpsTracking(permissions, { isAdmin });
+
   const [settings, setSettings] = useState(() => loadGpsTvSettings());
   const [fleet, setFleet] = useState([]);
   const [selectedId, setSelectedId] = useState(null);
@@ -139,7 +171,15 @@ export default function GpsTvMonitorPage() {
   const [fitAllToken, setFitAllToken] = useState(0);
   const [followPaused, setFollowPaused] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [voiceUnlocked, setVoiceUnlocked] = useState(false);
+  const [voiceStatus, setVoiceStatus] = useState(() => ({
+    unlock: GPS_TV_UNLOCK_STATE.locked,
+    playbackConfirmed: false,
+    speechAvailable: false,
+    audioAvailable: false,
+    capability: "none",
+    method: null,
+    lastError: null,
+  }));
   const [online, setOnline] = useState(
     typeof navigator === "undefined" ? true : navigator.onLine
   );
@@ -161,6 +201,9 @@ export default function GpsTvMonitorPage() {
 
   const lang = settings.voiceLang === "ru" ? "ru" : "uz";
   const t = UI[lang];
+  const voiceReady =
+    voiceStatus.unlock === GPS_TV_UNLOCK_STATE.ready &&
+    voiceStatus.playbackConfirmed;
 
   useEffect(() => {
     settingsRef.current = settings;
@@ -175,14 +218,18 @@ export default function GpsTvMonitorPage() {
   }, [fleet]);
 
   useEffect(() => {
+    if (!allowed) return undefined;
     voiceRef.current = createVoiceQueue({
       getSettings: () => settingsRef.current,
+      onStatusChange: setVoiceStatus,
+      bundledAudio: hasBundledAudioPack(),
     });
+    setVoiceStatus(voiceRef.current.getStatus());
     return () => {
       voiceRef.current?.dispose();
       voiceRef.current = null;
     };
-  }, []);
+  }, [allowed]);
 
   useEffect(() => {
     const tick = () => setClock(formatClock(new Date(), lang));
@@ -405,9 +452,10 @@ export default function GpsTvMonitorPage() {
     [sortedFleet]
   );
 
-  const unlockVoice = useCallback(() => {
-    const ok = voiceRef.current?.unlock();
-    setVoiceUnlocked(Boolean(ok || voiceRef.current?.isUnlocked()));
+  const unlockVoice = useCallback(async () => {
+    if (!voiceRef.current) return;
+    const next = await voiceRef.current.unlock();
+    setVoiceStatus(next || voiceRef.current.getStatus());
   }, []);
 
   const updateSettings = useCallback((patch) => {
@@ -452,7 +500,7 @@ export default function GpsTvMonitorPage() {
         setFocusIndex((idx) => Math.max(0, idx - 1));
       } else if (event.key === "Enter") {
         event.preventDefault();
-        if (!voiceUnlocked) {
+        if (!voiceReady) {
           unlockVoice();
           return;
         }
@@ -488,7 +536,7 @@ export default function GpsTvMonitorPage() {
   }, [
     sortedFleet,
     focusIndex,
-    voiceUnlocked,
+    voiceReady,
     unlockVoice,
     selectVehicle,
     settingsOpen,
@@ -499,6 +547,17 @@ export default function GpsTvMonitorPage() {
   useEffect(() => {
     rootRef.current?.focus?.();
   }, []);
+
+  const voiceButtonLabel = useMemo(() => {
+    if (voiceStatus.unlock === GPS_TV_UNLOCK_STATE.unlocking) {
+      return t.voiceUnlocking;
+    }
+    if (voiceReady) return t.voiceReady;
+    if (voiceStatus.unlock === GPS_TV_UNLOCK_STATE.failed) {
+      return t.voiceFailed;
+    }
+    return t.unlockVoice;
+  }, [voiceStatus.unlock, voiceReady, t]);
 
   const markerLabels = useMemo(
     () => ({
@@ -513,10 +572,36 @@ export default function GpsTvMonitorPage() {
     [lang, t]
   );
 
-  const missingAudioNote = useMemo(() => {
+  const audioPackNote = useMemo(() => {
+    if (hasBundledAudioPack()) {
+      return `${t.audioPackReady} (${GPS_TV_BUNDLED_AUDIO.source}, ${GPS_TV_BUNDLED_AUDIO.license})`;
+    }
     const sample = audioAssetPath(lang, GPS_TV_EXPECTED_AUDIO_KEYS[0]);
     return `${t.audioMissing} (${sample} …)`;
   }, [lang, t]);
+
+  if (authLoading) {
+    return (
+      <div className="grid h-screen place-items-center bg-[#070b14] text-white">
+        <LoadingSpinner />
+      </div>
+    );
+  }
+
+  if (!isLoggedIn) return <Navigate to="/login" replace />;
+
+  if (!allowed) {
+    return (
+      <div className="grid h-screen place-items-center bg-[#070b14] px-6 text-center text-white">
+        <div>
+          <h1 className="text-2xl font-black">{t.noAccess}</h1>
+          <p className="mt-3 text-sm text-slate-400">
+            gps_trip_view / mes_terminal_dispatch
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -573,9 +658,27 @@ export default function GpsTvMonitorPage() {
             {dataIsStale ? (
               <div className="gps-tv-banner-item warn">{t.staleData}</div>
             ) : null}
-            {!voiceUnlocked ? (
+            {voiceStatus.unlock === GPS_TV_UNLOCK_STATE.locked ? (
               <div className="gps-tv-banner-item warn">{t.unlockVoice}</div>
             ) : null}
+            {voiceStatus.unlock === GPS_TV_UNLOCK_STATE.unlocking ? (
+              <div className="gps-tv-banner-item warn">{t.voiceUnlocking}</div>
+            ) : null}
+            {voiceStatus.unlock === GPS_TV_UNLOCK_STATE.failed ? (
+              <div className="gps-tv-banner-item error">
+                {t.voiceFailed}
+                {voiceStatus.lastError ? `: ${voiceStatus.lastError}` : ""}
+              </div>
+            ) : null}
+            <div className="gps-tv-banner-item ok">
+              {voiceStatus.speechAvailable
+                ? t.voiceCapabilitySpeech
+                : t.voiceCapabilityNoSpeech}
+              {" · "}
+              {voiceStatus.audioAvailable
+                ? t.voiceCapabilityAudio
+                : t.voiceCapabilityNoAudio}
+            </div>
           </div>
 
           <FleetMap
@@ -685,10 +788,16 @@ export default function GpsTvMonitorPage() {
         <div className="gps-tv-controls">
           <button
             type="button"
-            className={`gps-tv-btn${voiceUnlocked ? " is-active" : " is-warn"}`}
+            className={`gps-tv-btn${
+              voiceReady
+                ? " is-active"
+                : voiceStatus.unlock === GPS_TV_UNLOCK_STATE.failed
+                  ? " is-danger"
+                  : " is-warn"
+            }`}
             onClick={unlockVoice}
           >
-            {voiceUnlocked ? t.voiceOn : t.unlockVoice}
+            {voiceButtonLabel}
           </button>
           <button
             type="button"
@@ -799,8 +908,14 @@ export default function GpsTvMonitorPage() {
             />
           </div>
           <p className="gps-tv-help">{t.help}</p>
-          <p className="gps-tv-help">{missingAudioNote}</p>
+          <p className="gps-tv-help">{audioPackNote}</p>
           <p className="gps-tv-help">{t.untestedAudio}</p>
+          {voiceStatus.selectedVoiceLang ? (
+            <p className="gps-tv-help">
+              Voice: {voiceStatus.selectedVoiceLang}
+              {voiceStatus.method ? ` · ${voiceStatus.method}` : ""}
+            </p>
+          ) : null}
           <button
             type="button"
             className="gps-tv-btn"
