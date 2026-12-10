@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api } from "../../api/client";
 import { useAuth } from "../../context/AuthContext";
 import { useLocale } from "../../context/LocaleContext";
+import { loadAttendanceSections } from "./loadAttendance";
 
 const sections = ["devices", "employees", "today", "events", "exceptions", "timesheet", "agent", "reviews"];
 
@@ -30,6 +31,8 @@ export default function AttendancePage() {
   const canManage = isAdmin || hasPermission("attendance_manage");
   const [section, setSection] = useState("devices");
   const [data, setData] = useState({});
+  const [loaded, setLoaded] = useState(false);
+  const [timesheetError, setTimesheetError] = useState("");
   const [users, setUsers] = useState([]);
   const [error, setError] = useState("");
   const [link, setLink] = useState({ user_id: "", hikvision_employee_no: "" });
@@ -42,24 +45,21 @@ export default function AttendancePage() {
 
   useEffect(() => {
     let cancelled = false;
-    Promise.all([
-      api.attendanceStatus(),
-      api.attendanceEmployees(),
-      api.attendanceToday(),
-      api.attendanceEvents(),
-      api.attendanceExceptions(),
-      api.attendanceTimesheet(month),
-      api.attendanceAgent(),
-      api.attendanceReviews(),
-    ])
-      .then(([status, employees, today, events, exceptions, timesheet, agent, reviews]) => {
+    setLoaded(false);
+    loadAttendanceSections(api, month)
+      .then((payload) => {
         if (!cancelled) {
-          setData({ status, employees, today, events, exceptions, timesheet, agent, reviews });
+          setData(payload.data);
+          setTimesheetError(payload.timesheetError);
           setError("");
+          setLoaded(true);
         }
       })
-      .catch(() => {
-        if (!cancelled) setError(t("attendance.empty"));
+      .catch((err) => {
+        if (!cancelled) {
+          setError(err?.message || t("attendance.loadError"));
+          setLoaded(true);
+        }
       });
     return () => {
       cancelled = true;
@@ -267,7 +267,7 @@ export default function AttendancePage() {
 
       {section === "today" ? (
         <Card title={t("attendance.today")}>
-          {punches.length === 0 ? <Empty text={t("attendance.empty")} /> : punches.map((person) => (
+          {!loaded ? <Empty text={t("attendance.loading")} /> : error ? <p className="text-sm text-red-700">{error}</p> : punches.length === 0 ? <Empty text={t("attendance.empty")} /> : punches.map((person) => (
             <div key={person.hikvision_employee_no} className="border-t py-3 text-sm">
               <div className="font-semibold">{person.hikvision_employee_no}</div>
               {(person.punches || []).map((punch) => (
@@ -280,7 +280,7 @@ export default function AttendancePage() {
 
       {section === "events" ? (
         <Card title={t("attendance.events")}>
-          {events.length === 0 ? <Empty text={t("attendance.empty")} /> : (
+          {!loaded ? <Empty text={t("attendance.loading")} /> : error ? <p className="text-sm text-red-700">{error}</p> : events.length === 0 ? <Empty text={t("attendance.empty")} /> : (
             <div className="overflow-x-auto">
               <table className="min-w-full text-left text-sm">
                 <tbody>
@@ -319,7 +319,7 @@ export default function AttendancePage() {
 
       {section === "timesheet" ? (
         <Card title={t("attendance.timesheet")}>
-          {sheet.length === 0 ? <Empty text={t("attendance.empty")} /> : sheet.map((person) => (
+          {timesheetError ? <p className="text-sm text-red-700">{t("attendance.timesheetError")}</p> : !loaded ? <Empty text={t("attendance.loading")} /> : sheet.length === 0 ? <Empty text={t("attendance.empty")} /> : sheet.map((person) => (
             <div key={person.hikvision_employee_no} className="border-t py-3 text-sm">
               <div className="font-semibold">{person.hikvision_employee_no}</div>
               {Object.entries(person.days).map(([day, rows]) => (

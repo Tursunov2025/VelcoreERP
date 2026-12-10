@@ -34,6 +34,7 @@ import MesBrigadesPage from "./pages/mes/MesBrigadesPage";
 import MesCategoriesPage from "./pages/mes/MesCategoriesPage";
 import MesPartsPage from "./pages/mes/MesPartsPage";
 import MesTemplatesPage from "./pages/mes/MesTemplatesPage";
+import BomFolderImportPage from "./pages/mes/BomFolderImportPage";
 import MesTemplateFormPage from "./pages/mes/MesTemplateFormPage";
 import MesTemplateDetailPage from "./pages/mes/MesTemplateDetailPage";
 import MesJobsPage from "./pages/mes/MesJobsPage";
@@ -233,6 +234,7 @@ function AppRoutes() {
             <Route path="mes/categories" element={<MesCategoriesPage />} />
             <Route path="mes/parts" element={<MesPartsPage />} />
             <Route path="mes/templates" element={<MesTemplatesPage />} />
+            <Route path="mes/bom-folder-import" element={<BomFolderImportPage />} />
             <Route path="mes/templates/new" element={<MesTemplateFormPage />} />
             <Route path="mes/templates/:id/edit" element={<MesTemplateFormPage />} />
             <Route path="mes/templates/:id" element={<MesTemplateDetailPage />} />

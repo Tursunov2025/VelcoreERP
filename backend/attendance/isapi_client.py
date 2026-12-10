@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 from urllib.parse import urlparse
+
+log = logging.getLogger("attendance.isapi")
 
 from attendance.isapi_contract import (
     BIOMETRIC_FIELDS,
@@ -105,8 +108,33 @@ class HikvisionReader:
             return original
         return f"{self._origin()}{clean_path}"
 
-    @staticmethod
-    def _raise_for_status(response: Any, path: str) -> None:
-        status = getattr(response, "status_code", 0)
+    def _raise_for_status(self, response: Any, path: str) -> None:
+        """Raise on the final HTTP status only.
+
+        httpx DigestAuth consumes the challenge 401 and retries. The response
+        object here is the second, authenticated result. A leftover 401 means
+        authentication failed. An intermediate challenge is not an error.
+        """
+        status = int(getattr(response, "status_code", 0) or 0)
+        device_id = getattr(getattr(self, "device", None), "device_id", "") or "-"
+        detail = _safe_status_detail(response)
+        log.info("isapi final device=%s path=%s status=%s", device_id, path, status)
         if status >= 400:
-            raise IsapiRejected(f"ISAPI {path} returned {status}")
+            extra = f" {detail}" if detail else ""
+            raise IsapiRejected(f"ISAPI {path} returned {status} device={device_id}{extra}")
+
+
+def _safe_status_detail(response: Any) -> str:
+    """Hikvision status fields only. Never the body, headers, or credentials."""
+    try:
+        payload = response.json() if getattr(response, "content", None) else None
+    except Exception:
+        return ""
+    if not isinstance(payload, dict):
+        return ""
+    parts = []
+    for key in ("statusString", "subStatusCode"):
+        value = payload.get(key)
+        if isinstance(value, str) and value.strip():
+            parts.append(f"{key}={value.strip()[:80]}")
+    return " ".join(parts)

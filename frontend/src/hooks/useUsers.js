@@ -1,51 +1,57 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
+import { createUsersRequest, shouldReportUsersError } from "./usersRequest";
 
 const REFRESH_INTERVAL_MS = 15000;
 
 export function useUsers({ enabled = true, forLogin = false } = {}) {
   const [users, setUsers] = useState([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(enabled);
+  const [settled, setSettled] = useState(false);
   const [error, setError] = useState("");
-  const mountedRef = useRef(true);
+  const [errorCode, setErrorCode] = useState("");
+  const gateRef = useRef(null);
+  if (!gateRef.current) gateRef.current = createUsersRequest();
 
   const fetchUsers = useCallback(async () => {
-    if (users.length === 0) setLoading(true);
+    const attempt = gateRef.current.start();
+    setLoading(true);
     setError("");
+    setErrorCode("");
 
     try {
-      const data = forLogin ? await api.getLoginUsers() : await api.getUsers();
-      if (mountedRef.current) {
-        setUsers(Array.isArray(data) ? data : []);
-      }
+      const data = forLogin
+        ? await api.getLoginUsers({ signal: attempt.signal })
+        : await api.getUsers();
+      if (!gateRef.current.isCurrent(attempt.id)) return;
+      setUsers(Array.isArray(data) ? data : []);
+      setSettled(true);
     } catch (err) {
-      if (mountedRef.current) {
-        setError(err.message || "Foydalanuvchilarni yuklab bo'lmadi");
-        setUsers([]);
-      }
+      if (!shouldReportUsersError(err, gateRef.current.isCurrent(attempt.id))) return;
+      setErrorCode(err.code || "users_error");
+      setError(
+        err.code === "request_timeout"
+          ? "API response timed out"
+          : err.message || "Foydalanuvchilarni yuklab bo'lmadi"
+      );
+      setSettled(true);
     } finally {
-      if (mountedRef.current) {
-        setLoading(false);
-      }
+      if (gateRef.current.isCurrent(attempt.id)) setLoading(false);
     }
-  }, [forLogin, users.length]);
+  }, [forLogin]);
 
   useEffect(() => {
-    mountedRef.current = true;
-
-    if (enabled) {
-      fetchUsers();
-      const intervalId = setInterval(fetchUsers, REFRESH_INTERVAL_MS);
-      return () => {
-        mountedRef.current = false;
-        clearInterval(intervalId);
-      };
+    if (!enabled) return undefined;
+    fetchUsers();
+    if (forLogin) {
+      return () => gateRef.current.cancel();
     }
-
+    const intervalId = setInterval(fetchUsers, REFRESH_INTERVAL_MS);
     return () => {
-      mountedRef.current = false;
+      clearInterval(intervalId);
+      gateRef.current.cancel();
     };
-  }, [enabled, fetchUsers]);
+  }, [enabled, forLogin, fetchUsers]);
 
   const createUser = useCallback(
     async ({ username, password, role }) => {
@@ -55,5 +61,5 @@ export function useUsers({ enabled = true, forLogin = false } = {}) {
     [fetchUsers]
   );
 
-  return { users, loading, error, fetchUsers, createUser };
+  return { users, loading, settled, error, errorCode, fetchUsers, createUser };
 }

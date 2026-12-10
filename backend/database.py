@@ -235,6 +235,7 @@ def run_migrations():
     from migrations.detail_print_jobs import upgrade as upgrade_detail_print_jobs
     from migrations.product_passport_details import upgrade as upgrade_product_passport_details
     from migrations.attendance_hikvision import upgrade as upgrade_attendance_hikvision
+    from migrations.bom_folder_import import upgrade as upgrade_bom_folder_import
 
     upgrade_production_projects(engine)
     upgrade_material_master(engine)
@@ -253,6 +254,7 @@ def run_migrations():
     upgrade_detail_print_jobs(engine)
     upgrade_product_passport_details(engine)
     upgrade_attendance_hikvision(engine)
+    upgrade_bom_folder_import(engine)
 
     if not DATABASE_URL.startswith("sqlite"):
 

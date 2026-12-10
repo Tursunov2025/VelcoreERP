@@ -102,6 +102,25 @@ def save_split_secrets(directory, payload: dict) -> dict:
     return presence(directory) | {"saved_files": saved}
 
 
+def secret_file_status(directory) -> dict:
+    """File presence only. The return value never includes secret bytes."""
+    directory = directory if hasattr(directory, "joinpath") else __import__("pathlib").Path(directory)
+    files = {}
+    for name in ("entry-201.bin", "exit-202.bin", "agent-token.bin"):
+        path = directory / name
+        item = {"exists": path.is_file(), "readable": False, "bytes": None}
+        if item["exists"]:
+            try:
+                item["bytes"] = path.stat().st_size
+                with path.open("rb") as handle:
+                    handle.read(0)
+                item["readable"] = True
+            except OSError:
+                item = {"exists": True, "readable": False, "bytes": None}
+        files[name] = item
+    return {"files": files}
+
+
 def presence(directory) -> dict:
     directory = directory if hasattr(directory, "joinpath") else __import__("pathlib").Path(directory)
     entry = load_credentials(directory / "entry-201.bin") if (directory / "entry-201.bin").exists() else {}
