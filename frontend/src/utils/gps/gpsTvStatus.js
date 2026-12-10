@@ -1,6 +1,7 @@
 export const GPS_TV_STATUS_COLORS = Object.freeze({
   moving: "#22c55e",
   stopped: "#eab308",
+  speed_unknown: "#0ea5e9",
   stale: "#f97316",
   no_signal: "#94a3b8",
   unbound: "#64748b",
@@ -10,6 +11,7 @@ export const GPS_TV_STATUS_COLORS = Object.freeze({
 export const GPS_TV_STATUS_ORDER = Object.freeze([
   "moving",
   "stopped",
+  "speed_unknown",
   "stale",
   "no_signal",
   "unbound",
@@ -47,6 +49,7 @@ export function computeFleetStats(fleet = []) {
     total: fleet.length,
     moving: 0,
     stopped: 0,
+    speed_unknown: 0,
     stale: 0,
     no_signal: 0,
     unbound: 0,

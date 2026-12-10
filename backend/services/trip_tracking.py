@@ -1,11 +1,13 @@
 """Hardened GPS tracking for canonical MesTrip shipments."""
-import hashlib, json, secrets
+import hashlib, json, logging, secrets
 from datetime import datetime, timedelta
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from models import MesGpsDevice, MesTrip, MesTripLatestLocation, MesTripLocation, MesTripTrackingSession, User
 from services.audit import log_action
 from services.platform_administration import get_versioned_setting
+
+_log = logging.getLogger("velcore.trip_tracking")
 
 GPS_POLICY_DEFAULTS={"moving_interval_seconds":15,"stationary_interval_seconds":120,"significant_displacement_meters":300,"offline_retention_hours":72,"maximum_batch_size":100,"stale_threshold_seconds":180,"route_deviation_meters":500,"long_stop_seconds":900,"history_retention_days":90}
 GPS_POLICY_BOUNDS={"moving_interval_seconds":(5,300),"stationary_interval_seconds":(30,1800),"significant_displacement_meters":(10,5000),"offline_retention_hours":(72,2160),"maximum_batch_size":(1,250),"stale_threshold_seconds":(30,3600),"route_deviation_meters":(50,10000),"long_stop_seconds":(60,86400),"history_retention_days":(7,730)}
@@ -138,6 +140,36 @@ def append_locations_for_session(db, session, points):
         newest_row=max(inserted,key=lambda x:(x.captured_at,x.id));session.latest_accuracy_m=newest_row.accuracy_m;session.latest_battery_level=newest_row.battery_level
         from services.trip_lifecycle import evaluate_gps_in_transit
         evaluate_gps_in_transit(db,newest_row)
+        # Mirror into GpsLocation only when a plate-proven legacy vehicles.id
+        # exists. Never write mes_vehicles.id into GpsLocation.vehicle_id.
+        from services.gps_fleet import save_location
+        from services.gps_vehicle_identity import resolve_legacy_vehicle_id
+        legacy_vehicle_id = resolve_legacy_vehicle_id(db, session.vehicle_id)
+        if legacy_vehicle_id is None:
+            _log.info(
+                "GpsLocation mirror skipped mes_vehicle_id=%s (no plate mapping)",
+                session.vehicle_id,
+            )
+        else:
+            for row in sorted(inserted, key=lambda x: (x.captured_at, x.id)):
+                try:
+                    with db.begin_nested():
+                        save_location(
+                            db,
+                            vehicle_id=legacy_vehicle_id,
+                            driver_id=None,
+                            latitude=float(row.latitude),
+                            longitude=float(row.longitude),
+                            speed=float(row.speed_kmh) if row.speed_kmh is not None else 0.0,
+                            battery_level=row.battery_level,
+                            recorded_at=row.captured_at,
+                        )
+                except IntegrityError:
+                    _log.warning(
+                        "GpsLocation mirror failed legacy_vehicle_id=%s mes_vehicle_id=%s",
+                        legacy_vehicle_id,
+                        session.vehicle_id,
+                    )
     db.flush();return {"accepted":accepted,"duplicates":duplicates,"received_at":now,"latest":serialize_location(db.get(MesTripLatestLocation,session.trip_id))}
 
 def heartbeat(db,session_id,user,token,state,queued,accuracy,battery):

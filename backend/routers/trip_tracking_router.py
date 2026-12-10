@@ -1,4 +1,4 @@
-﻿"""IDOR-safe GPS API for canonical finished-logistics trips."""
+"""IDOR-safe GPS API for canonical finished-logistics trips."""
 import threading
 import time
 from datetime import datetime, timezone, timedelta
@@ -14,6 +14,22 @@ from models import (GpsAlertState, GpsLocation, GpsVehicleStop, MesGpsDevice, Me
                     MesTripLatestLocation, MesTripLocation, MesTripTrackingSession,
                     MesVehicle, ProductionProject, User, UserIdentityProfile)
 from services.gps_geocode import cached_reverse_geocode, haversine_meters
+from services.gps_fleet_metrics import (
+    DISTANCE_ALGORITHM_VERSION,
+    choose_fleet_latest as _choose_fleet_latest,
+    distance_by_vehicle as _distance_by_vehicle_impl,
+    fleet_device_point as _fleet_device_point,
+    fleet_distance_cache_key as _fleet_distance_cache_key,
+    merge_distance_rows as _merge_distance_rows,
+    naive_utc as _naive_utc,
+    remap_legacy_gps_rows as _remap_legacy_gps_rows,
+    resolve_fleet_motion_status as _resolve_fleet_motion_status,
+    utc_iso as _utc_iso,
+)
+from services.gps_vehicle_identity import (
+    build_mes_legacy_vehicle_maps,
+    resolve_legacy_vehicle_id,
+)
 from services.platform_administration import get_versioned_setting, put_versioned_setting
 from services.permissions import user_has_permission
 from services.trip_tracking import (
@@ -24,84 +40,126 @@ from services.trip_tracking import (
 
 router = APIRouter(prefix="/mes/finished-logistics", tags=["mes-trip-tracking"])
 
-_DISTANCE_CACHE = {"expires": 0.0, "daily": {}, "weekly": {}}
+_DISTANCE_CACHE = {
+    "expires": 0.0,
+    "key": None,
+    "daily": {},
+    "weekly": {},
+    "algorithm_version": DISTANCE_ALGORITHM_VERSION,
+}
 _DISTANCE_LOCK = threading.Lock()
+_DISTANCE_CACHE_TTL_SECONDS = 45.0
 
 
-def _distance_by_vehicle(rows):
-    grouped = {}
-    for row in rows:
-        grouped.setdefault(row.vehicle_id, []).append(row)
-
-    result = {}
-    for vid, points in grouped.items():
-        meters = 0.0
-        for prev, cur in zip(points, points[1:]):
-            if (
-                prev.latitude is None
-                or prev.longitude is None
-                or cur.latitude is None
-                or cur.longitude is None
-                or prev.recorded_at is None
-                or cur.recorded_at is None
-            ):
-                continue
-            dt_seconds = (cur.recorded_at - prev.recorded_at).total_seconds()
-            if dt_seconds <= 0 or dt_seconds > 300.0:
-                continue
-            segment_m = haversine_meters(prev.latitude, prev.longitude, cur.latitude, cur.longitude)
-            if segment_m < 12.0:
-                continue
-            prev_speed = float(prev.speed or 0.0)
-            cur_speed = float(cur.speed or 0.0)
-            if prev_speed <= 1.5 and cur_speed <= 1.5 and segment_m < 50.0:
-                continue
-            if (segment_m / dt_seconds) * 3.6 > 160.0:
-                continue
-            meters += segment_m
-        result[vid] = round(meters / 1000.0, 2)
-    return result
+def _distance_by_vehicle(rows, *, window_start=None):
+    return _distance_by_vehicle_impl(rows, haversine_meters, window_start=window_start)
 
 
-def _cached_fleet_distances(db, week_start_utc, start_utc, now_utc):
-    """Reuse one weekly distance pass for every open fleet screen."""
-    if time.monotonic() < _DISTANCE_CACHE["expires"]:
+def _gps_location_rows_for_mes_vehicle(db, mes_vehicle, start_utc, end_utc, *, end_exclusive=False):
+    """Read GpsLocation using plate-mapped legacy vehicles.id only.
+
+    Never query gps_locations with a MesVehicle.id. Unmapped vehicles return [].
+    """
+    legacy_id = resolve_legacy_vehicle_id(db, mes_vehicle.id)
+    if legacy_id is None:
+        return []
+    query = db.query(GpsLocation).filter(
+        GpsLocation.vehicle_id == legacy_id,
+        GpsLocation.recorded_at >= start_utc,
+    )
+    if end_exclusive:
+        query = query.filter(GpsLocation.recorded_at < end_utc)
+    else:
+        query = query.filter(GpsLocation.recorded_at <= end_utc)
+    return query.order_by(GpsLocation.recorded_at, GpsLocation.id).all()
+
+
+def _distance_cache_hit(cache_key):
+    return (
+        time.monotonic() < _DISTANCE_CACHE["expires"]
+        and _DISTANCE_CACHE.get("key") == cache_key
+        and _DISTANCE_CACHE.get("algorithm_version") == DISTANCE_ALGORITHM_VERSION
+    )
+
+
+def _cached_fleet_distances(db, vehicles, week_start_utc, start_utc, now_utc, legacy_to_mes=None):
+    """Reuse one weekly distance pass for every open fleet screen.
+
+    Asia/Tashkent day/week bounds are supplied as naive UTC. A one-day lookback
+    supplies seed points so the first in-window segment is not lost. Legacy
+    GpsLocation rows are included only after unique plate → MesVehicle remapping.
+
+    Cache identity includes sorted vehicle IDs, day/week window starts, and the
+    distance algorithm version so another fleet or day never reuses the payload.
+    """
+    mes_ids = [int(vehicle.id) for vehicle in vehicles]
+    cache_key = _fleet_distance_cache_key(mes_ids, start_utc, week_start_utc)
+    if _distance_cache_hit(cache_key):
         return _DISTANCE_CACHE["daily"], _DISTANCE_CACHE["weekly"]
     with _DISTANCE_LOCK:
-        if time.monotonic() < _DISTANCE_CACHE["expires"]:
+        if _distance_cache_hit(cache_key):
             return _DISTANCE_CACHE["daily"], _DISTANCE_CACHE["weekly"]
-        rows = (
-            db.query(
-                GpsLocation.vehicle_id,
-                GpsLocation.latitude,
-                GpsLocation.longitude,
-                GpsLocation.speed,
-                GpsLocation.recorded_at,
+
+        if legacy_to_mes is None:
+            _mes_to_legacy, legacy_to_mes = build_mes_legacy_vehicle_maps(db, vehicles)
+        seed_floor = week_start_utc - timedelta(days=1)
+        legacy_ids = list(legacy_to_mes.keys())
+
+        gps_rows = []
+        if legacy_ids:
+            gps_rows = (
+                db.query(
+                    GpsLocation.vehicle_id,
+                    GpsLocation.latitude,
+                    GpsLocation.longitude,
+                    GpsLocation.speed,
+                    GpsLocation.recorded_at,
+                    GpsLocation.id,
+                )
+                .filter(
+                    GpsLocation.vehicle_id.in_(legacy_ids),
+                    GpsLocation.recorded_at >= seed_floor,
+                    GpsLocation.recorded_at <= now_utc,
+                )
+                .order_by(GpsLocation.vehicle_id, GpsLocation.recorded_at, GpsLocation.id)
+                .all()
             )
-            .filter(
-                GpsLocation.recorded_at >= week_start_utc,
-                GpsLocation.recorded_at <= now_utc,
+
+        trip_rows = []
+        if mes_ids:
+            trip_rows = (
+                db.query(
+                    MesTripLocation.vehicle_id.label("vehicle_id"),
+                    MesTripLocation.latitude.label("latitude"),
+                    MesTripLocation.longitude.label("longitude"),
+                    MesTripLocation.speed_kmh.label("speed"),
+                    MesTripLocation.captured_at.label("recorded_at"),
+                    MesTripLocation.id.label("id"),
+                )
+                .filter(
+                    MesTripLocation.vehicle_id.in_(mes_ids),
+                    MesTripLocation.captured_at >= seed_floor,
+                    MesTripLocation.captured_at <= now_utc,
+                )
+                .order_by(
+                    MesTripLocation.vehicle_id,
+                    MesTripLocation.captured_at,
+                    MesTripLocation.id,
+                )
+                .all()
             )
-            .order_by(GpsLocation.vehicle_id, GpsLocation.recorded_at, GpsLocation.id)
-            .all()
-        )
         db.commit()
-        weekly = _distance_by_vehicle(rows)
-        daily = _distance_by_vehicle([row for row in rows if row.recorded_at and row.recorded_at >= start_utc])
+
+        mapped_gps = _remap_legacy_gps_rows(gps_rows, legacy_to_mes)
+        rows = _merge_distance_rows(trip_rows, mapped_gps)
+        weekly = _distance_by_vehicle(rows, window_start=week_start_utc)
+        daily = _distance_by_vehicle(rows, window_start=start_utc)
         _DISTANCE_CACHE["daily"] = daily
         _DISTANCE_CACHE["weekly"] = weekly
-        _DISTANCE_CACHE["expires"] = time.monotonic() + 45
+        _DISTANCE_CACHE["key"] = cache_key
+        _DISTANCE_CACHE["algorithm_version"] = DISTANCE_ALGORITHM_VERSION
+        _DISTANCE_CACHE["expires"] = time.monotonic() + _DISTANCE_CACHE_TTL_SECONDS
         return daily, weekly
-
-def _utc_iso(value):
-    if value is None:
-        return None
-    if value.tzinfo is None:
-        value = value.replace(tzinfo=timezone.utc)
-    else:
-        value = value.astimezone(timezone.utc)
-    return value.isoformat()
-
 
 
 class SessionStart(BaseModel):
@@ -247,7 +305,13 @@ def tracking_fleet(driver_user_id:int|None=None,vehicle_id:int|None=None,trip_id
 
     device_rows=db.query(MesGpsDevice).filter(MesGpsDevice.vehicle_id.in_(vehicle_ids)).order_by(MesGpsDevice.id.desc()).all()
     devices={}
-    for row in device_rows:devices.setdefault(row.vehicle_id,row)
+    for row in device_rows:
+        current = devices.get(row.vehicle_id)
+        if current is None:
+            devices[row.vehicle_id] = row
+        elif current.status != "active" and row.status == "active":
+            # Prefer an active binding over a newer inactive row.
+            devices[row.vehicle_id] = row
     trip_query=db.query(MesTrip).filter(MesTrip.vehicle_id.in_(vehicle_ids))
     if trip_id:trip_query=trip_query.filter(MesTrip.id==trip_id)
     trips=trip_query.order_by(MesTrip.id.desc()).all()
@@ -271,14 +335,21 @@ def tracking_fleet(driver_user_id:int|None=None,vehicle_id:int|None=None,trip_id
     project_ids={row.project_id for row in selected_trips.values() if row}
     projects={row.id:row for row in db.query(ProductionProject).filter(ProductionProject.id.in_(project_ids)).all()} if project_ids else {}
 
-    alert_state_rows = (
-        db.query(GpsAlertState)
-        .filter(GpsAlertState.vehicle_id.in_(vehicle_ids))
-        .all()
-    )
-    alert_states = {}
-    for row in alert_state_rows:
-        alert_states.setdefault(row.vehicle_id, row)
+    # GpsAlertState.vehicle_id is legacy vehicles.id. Never query it with MES ids.
+    mes_to_legacy, legacy_to_mes = build_mes_legacy_vehicle_maps(db, vehicles)
+    alert_states = {}  # keyed by MesVehicle.id after unique plate mapping
+    legacy_alert_ids = list(mes_to_legacy.values())
+    if legacy_alert_ids:
+        alert_state_rows = (
+            db.query(GpsAlertState)
+            .filter(GpsAlertState.vehicle_id.in_(legacy_alert_ids))
+            .all()
+        )
+        for row in alert_state_rows:
+            mes_id = legacy_to_mes.get(int(row.vehicle_id))
+            if mes_id is None:
+                continue
+            alert_states.setdefault(mes_id, row)
 
     # Today's travelled distance in Uzbekistan local time.
     local_tz = ZoneInfo("Asia/Tashkent")
@@ -294,7 +365,12 @@ def tracking_fleet(driver_user_id:int|None=None,vehicle_id:int|None=None,trip_id
     # Weekly history is large. Reuse one pass for 45 seconds instead of
     # scanning it again for every open screen.
     daily_distance_km, weekly_distance_km = _cached_fleet_distances(
-        db, week_start_utc, start_utc, now_utc
+        db,
+        vehicles,
+        week_start_utc,
+        start_utc,
+        now_utc,
+        legacy_to_mes=legacy_to_mes,
     )
 
     # Historical total distance is not recalculated on every fleet refresh.
@@ -302,38 +378,60 @@ def tracking_fleet(driver_user_id:int|None=None,vehicle_id:int|None=None,trip_id
     total_distance_km = {}
     out=[]
     for vehicle in vehicles:
-        trip=selected_trips.get(vehicle.id); latest=latest_by_vehicle.get(vehicle.id); device=devices.get(vehicle.id)
+        trip=selected_trips.get(vehicle.id); trip_latest=latest_by_vehicle.get(vehicle.id); device=devices.get(vehicle.id)
         session=sessions.get(trip.id) if trip else None
-        driver_id=(trip.driver_user_id if trip else None) or (device.driver_user_id if device else None)
+        active_device = device if device and device.status == "active" else None
+        driver_id=(trip.driver_user_id if trip else None) or (active_device.driver_user_id if active_device else None)
         profile=profiles.get(driver_id); driver=users.get(driver_id); project=projects.get(trip.project_id) if trip else None
-        # Device capture time is authoritative for fleet freshness. A buffered
-        # point received now must not make an offline tracker appear live.
-        physical_latest = None
-        if not latest and device and device.last_latitude is not None and device.last_longitude is not None:
-            physical_latest = {
-                "latitude": device.last_latitude,
-                "longitude": device.last_longitude,
-                "accuracy_m": None,
-                "speed_kmh": device.last_speed_kmh,
-                "heading_deg": device.last_heading_deg,
-                "battery_level": None,
-                "captured_at": _utc_iso(device.last_seen_at),
-                "received_at": _utc_iso(device.last_seen_at),
-            }
 
-        signal_at = (
-            (latest.captured_at or latest.received_at)
-            if latest
-            else (device.last_seen_at if physical_latest else None)
-        )
+        device_point = _fleet_device_point(active_device)
+        latest, physical_latest, position_source = _choose_fleet_latest(trip_latest, device_point)
+
+        # Capture time drives position freshness. Heartbeat/contact is separate.
+        contact_at = None
+        if latest is not None:
+            signal_at = _naive_utc(latest.captured_at)
+            current_speed = latest.speed_kmh
+            contact_at = _naive_utc(latest.received_at) or signal_at
+        elif physical_latest is not None:
+            signal_at = physical_latest.get("_signal_at")
+            current_speed = physical_latest.get("speed_kmh")
+            contact_at = physical_latest.get("_contact_at") or signal_at
+        else:
+            signal_at = None
+            current_speed = None
+        if active_device is not None:
+            contact_at = _naive_utc(active_device.last_seen_at) or contact_at
+        if session is not None:
+            contact_at = _naive_utc(session.last_contact_at) or contact_at
+
         age_seconds=max(0,int((now-signal_at).total_seconds())) if signal_at else None
-        current_speed = latest.speed_kmh if latest else (device.last_speed_kmh if physical_latest else None)
 
-        if not device:display_status="unbound"
-        elif not latest and not physical_latest:display_status="no_signal"
-        elif age_seconds is None or age_seconds>policy["stale_threshold_seconds"]:display_status="stale"
-        elif float(current_speed or 0)>moving_speed_kmh:display_status="moving"
-        else:display_status="stopped"
+        status_reason = position_source
+        if not device:
+            display_status = "unbound"
+            status_reason = "no_device"
+        elif latest is None and physical_latest is None:
+            # Inactive binding without coordinates is still unbound; active
+            # binding without coordinates is no_signal.
+            if not active_device:
+                display_status = "unbound"
+                status_reason = "no_active_device"
+            else:
+                display_status = "no_signal"
+                status_reason = "no_coordinates"
+        elif signal_at is None:
+            display_status = "stale"
+            status_reason = "capture_time_missing"
+        elif age_seconds is None or age_seconds > policy["stale_threshold_seconds"]:
+            display_status = "stale"
+            status_reason = "signal_older_than_threshold"
+        else:
+            display_status, status_reason = _resolve_fleet_motion_status(
+                current_speed, moving_speed_kmh
+            )
+            if not active_device:
+                status_reason = f"inactive_device_{status_reason}"
         if driver_user_id and driver_id!=driver_user_id:continue
 
         alert_state = alert_states.get(vehicle.id)
@@ -366,11 +464,24 @@ def tracking_fleet(driver_user_id:int|None=None,vehicle_id:int|None=None,trip_id
                     else "inside"
                 )
 
+        public_latest = serialize_location(latest) if latest else None
+        if public_latest is None and physical_latest is not None:
+            public_latest = {
+                key: value
+                for key, value in physical_latest.items()
+                if not str(key).startswith("_")
+            }
+
+        daily_km = daily_distance_km.get(vehicle.id)
+        weekly_km = weekly_distance_km.get(vehicle.id)
+
         out.append({
             "vehicle_id":vehicle.id,"registration_number":vehicle.registration_number,"vehicle_type":vehicle.vehicle_type,
-            "daily_distance_km":daily_distance_km.get(vehicle.id, 0.0),
-            "weekly_distance_km":weekly_distance_km.get(vehicle.id, 0.0),
-            "total_distance_km":total_distance_km.get(vehicle.id, 0.0),
+            "daily_distance_km":daily_km if daily_km is not None else None,
+            "weekly_distance_km":weekly_km if weekly_km is not None else None,
+            "total_distance_km":total_distance_km.get(vehicle.id),
+            "distance_source":"gps_haversine",
+            "odometer_km":None,
             "geofence_enabled":bool(alert_state.geofence_enabled) if alert_state else False,
             "geofence_radius_m":alert_state.geofence_radius_m if alert_state else None,
             "geofence_latitude":alert_state.geofence_latitude if alert_state else None,
@@ -379,8 +490,10 @@ def tracking_fleet(driver_user_id:int|None=None,vehicle_id:int|None=None,trip_id
             "geofence_status":geofence_status,
             "geofence_alert_active":bool(alert_state.geofence_outside_alert_sent) if alert_state else False,
             "vehicle_model":vehicle.model,"vehicle_internal_code":vehicle.internal_code,"vehicle_operational_state":vehicle.operational_state,
-            "device_id":device.id if device else None,"device_identifier":device.device_identifier if device else None,
-            "device_status":device.status if device else None,"device_protocol":device.protocol if device else None,
+            "device_id":active_device.id if active_device else (device.id if device else None),
+            "device_identifier":(active_device or device).device_identifier if (active_device or device) else None,
+            "device_status":(active_device or device).status if (active_device or device) else None,
+            "device_protocol":(active_device or device).protocol if (active_device or device) else None,
             "speed_limit_kmh":alert_state.speed_limit_kmh if alert_state else None,
             "driver_user_id":driver_id,"driver_name":((profile.full_name if profile else "") or (trip.driver_name_snapshot if trip else "") or vehicle.driver_name or (driver.username if driver else "")),
             "driver_phone":((profile.phone if profile else "") or (trip.driver_phone_snapshot if trip else "") or vehicle.driver_phone),
@@ -391,10 +504,14 @@ def tracking_fleet(driver_user_id:int|None=None,vehicle_id:int|None=None,trip_id
             "delivery_deadline_at":trip.delivery_deadline_at if trip else None,"arrived_at":trip.arrived_at if trip else None,
             "session_id":session.id if session else None,"session_status":session.status if session else None,
             "session_started_at":session.started_at if session else None,"health_status":effective_health(session,policy) if session else "offline",
-            "status":display_status,"last_contact_at":session.last_contact_at if session else None,
-            "last_signal_at":signal_at.isoformat() + "+00:00" if signal_at and signal_at.tzinfo is None else signal_at.isoformat() if signal_at else None,"seconds_since_signal":age_seconds,
+            "status":display_status,
+            "status_reason":status_reason,
+            "position_source":position_source,
+            "last_contact_at":_utc_iso(contact_at),
+            "last_signal_at":_utc_iso(signal_at),
+            "seconds_since_signal":age_seconds,
             "queued_point_count":session.queued_point_count if session else 0,
-            "latest":serialize_location(latest) if latest else physical_latest,
+            "latest":public_latest,
         })
     return {"items":out,"stale_threshold_seconds":policy["stale_threshold_seconds"],"moving_speed_threshold_kmh":moving_speed_kmh,"generated_at":_utc_iso(now)}
 
@@ -427,16 +544,7 @@ def tracking_history(
     if (end_utc - start_utc) > timedelta(days=31):
         raise HTTPException(422, detail={"code": "time_range_too_large"})
 
-    rows = (
-        db.query(GpsLocation)
-        .filter(
-            GpsLocation.vehicle_id == vehicle_id,
-            GpsLocation.recorded_at >= start_utc,
-            GpsLocation.recorded_at <= end_utc,
-        )
-        .order_by(GpsLocation.recorded_at, GpsLocation.id)
-        .all()
-    )
+    rows = _gps_location_rows_for_mes_vehicle(db, vehicle, start_utc, end_utc)
 
     distance_m = 0.0
     moving_seconds = 0.0
@@ -590,15 +698,12 @@ def tracking_history_daily(
             .replace(tzinfo=None)
         )
 
-        rows = (
-            db.query(GpsLocation)
-            .filter(
-                GpsLocation.vehicle_id == vehicle_id,
-                GpsLocation.recorded_at >= day_start_utc,
-                GpsLocation.recorded_at < day_end_utc,
-            )
-            .order_by(GpsLocation.recorded_at, GpsLocation.id)
-            .all()
+        rows = _gps_location_rows_for_mes_vehicle(
+            db,
+            vehicle,
+            day_start_utc,
+            day_end_utc,
+            end_exclusive=True,
         )
 
         distance_m = 0.0
@@ -747,18 +852,11 @@ def tracking_history_stops(
     # can be extended instead of creating a second stop record.
     processing_start = start_utc - timedelta(minutes=10)
 
-    rows = (
-        db.query(GpsLocation)
-        .filter(
-            GpsLocation.vehicle_id == vehicle_id,
-            GpsLocation.recorded_at >= processing_start,
-            GpsLocation.recorded_at <= end_utc,
-        )
-        .order_by(
-            GpsLocation.recorded_at,
-            GpsLocation.id,
-        )
-        .all()
+    rows = _gps_location_rows_for_mes_vehicle(
+        db,
+        vehicle,
+        processing_start,
+        end_utc,
     )
 
     detected = []

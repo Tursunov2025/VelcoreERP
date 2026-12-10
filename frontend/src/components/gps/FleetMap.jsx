@@ -79,6 +79,7 @@ const TILE_ATTRIBUTION = "&copy; OpenStreetMap contributors";
 const COLORS = {
   moving: "#16a34a",
   stopped: "rgb(234,179,8)",
+  speed_unknown: "#0ea5e9",
   waiting: "rgb(37,99,235)",
   stale: "rgb(249,115,22)",
   offline: "rgb(220,38,38)",
@@ -98,11 +99,12 @@ function escapeHtml(value) {
 function statusLabel(status, labels = {}) {
   const map = {
     moving: labels.moving || "Harakatda",
-    stopped: labels.stopped || "ToвЂxtagan",
+    stopped: labels.stopped || "To‘xtagan",
+    speed_unknown: labels.speedUnknown || "Tezlik noma’lum",
     waiting: labels.waiting || "Kutilmoqda",
     stale: labels.stale || "Aloqa sust",
     offline: labels.offline || "Offline",
-    no_signal: labels.noSignal || "Signal yoвЂq",
+    no_signal: labels.noSignal || "Signal yo‘q",
     unbound: labels.unbound || "Qurilma ulanmagan",
   };
 

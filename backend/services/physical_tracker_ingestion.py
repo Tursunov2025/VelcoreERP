@@ -16,9 +16,15 @@ class PhysicalTrackerError(RuntimeError):
 
 
 def resolve_device(db, identifier: str):
-    device = db.query(MesGpsDevice).filter_by(device_identifier=identifier).first()
+    # Match logistics_master_data normalization (strip + uppercase) so wire IDs
+    # with different casing still resolve to the bound MesGpsDevice row.
+    normalized = str(identifier or "").strip().upper()
+    device = (
+        db.query(MesGpsDevice).filter_by(device_identifier=normalized).first()
+        or db.query(MesGpsDevice).filter_by(device_identifier=identifier).first()
+    )
     if not device:
-        logger.warning("Rejected unknown physical tracker identifier suffix=%s", identifier[-4:])
+        logger.warning("Rejected unknown physical tracker identifier suffix=%s", (normalized or "?")[-4:])
         raise PhysicalTrackerError("unknown GPS device")
     if device.status != "active":
         raise PhysicalTrackerError("GPS device is inactive")
@@ -130,77 +136,91 @@ class PhysicalTrackerIngestor:
                 device.last_heading_deg = newest.get("heading_deg")
                 device.last_captured_at = captured_at
 
-            alert_state = db.query(GpsAlertState).filter(
-                GpsAlertState.vehicle_id == device.vehicle_id
-            ).first()
+            # GpsAlertState / GpsLocation use legacy vehicles.id. Resolve once via
+            # unique plate mapping; never treat mes_vehicles.id as legacy id.
+            from services.gps_vehicle_identity import resolve_legacy_vehicle_id
 
-            if not alert_state:
-                alert_state = GpsAlertState(vehicle_id=device.vehicle_id)
-                db.add(alert_state)
-                db.flush()
-
-            current_speed = float(newest.get("speed_kmh") or 0)
-            speed_limit = alert_state.speed_limit_kmh
-
-            if speed_limit is not None and current_speed > float(speed_limit):
-                if not alert_state.overspeed_alert_sent:
-                    logger.warning(
-                        "OVERSPEED vehicle_id=%s device=%s speed=%.1f limit=%.1f",
-                        device.vehicle_id,
-                        device.device_identifier,
-                        current_speed,
-                        float(speed_limit),
-                    )
-                    alert_state.overspeed_alert_sent = 1
-            elif alert_state.overspeed_alert_sent:
-                alert_state.overspeed_alert_sent = 0
-
-            if (
-                alert_state.geofence_enabled
-                and alert_state.geofence_latitude is not None
-                and alert_state.geofence_longitude is not None
-                and alert_state.geofence_radius_m is not None
-            ):
-                from services.gps_geocode import haversine_meters
-
-                distance_from_center = haversine_meters(
-                    float(alert_state.geofence_latitude),
-                    float(alert_state.geofence_longitude),
-                    float(latitude),
-                    float(longitude),
+            legacy_vehicle_id = resolve_legacy_vehicle_id(db, device.vehicle_id)
+            if legacy_vehicle_id is None:
+                logger.info(
+                    "Legacy GPS/alert bridge skipped mes_vehicle_id=%s (no unique plate mapping)",
+                    device.vehicle_id,
                 )
+            else:
+                alert_state = db.query(GpsAlertState).filter(
+                    GpsAlertState.vehicle_id == legacy_vehicle_id
+                ).first()
 
-                if distance_from_center > float(alert_state.geofence_radius_m):
-                    if not alert_state.geofence_outside_alert_sent:
+                if not alert_state:
+                    alert_state = GpsAlertState(vehicle_id=legacy_vehicle_id)
+                    db.add(alert_state)
+                    db.flush()
+
+                current_speed = float(newest.get("speed_kmh") or 0)
+                speed_limit = alert_state.speed_limit_kmh
+
+                if speed_limit is not None and current_speed > float(speed_limit):
+                    if not alert_state.overspeed_alert_sent:
                         logger.warning(
-                            "GEOFENCE EXIT vehicle_id=%s device=%s distance=%.1fm radius=%.1fm",
+                            "OVERSPEED mes_vehicle_id=%s legacy_vehicle_id=%s device=%s speed=%.1f limit=%.1f",
                             device.vehicle_id,
+                            legacy_vehicle_id,
+                            device.device_identifier,
+                            current_speed,
+                            float(speed_limit),
+                        )
+                        alert_state.overspeed_alert_sent = 1
+                elif alert_state.overspeed_alert_sent:
+                    alert_state.overspeed_alert_sent = 0
+
+                if (
+                    alert_state.geofence_enabled
+                    and alert_state.geofence_latitude is not None
+                    and alert_state.geofence_longitude is not None
+                    and alert_state.geofence_radius_m is not None
+                ):
+                    from services.gps_geocode import haversine_meters
+
+                    distance_from_center = haversine_meters(
+                        float(alert_state.geofence_latitude),
+                        float(alert_state.geofence_longitude),
+                        float(latitude),
+                        float(longitude),
+                    )
+
+                    if distance_from_center > float(alert_state.geofence_radius_m):
+                        if not alert_state.geofence_outside_alert_sent:
+                            logger.warning(
+                                "GEOFENCE EXIT mes_vehicle_id=%s legacy_vehicle_id=%s device=%s distance=%.1fm radius=%.1fm",
+                                device.vehicle_id,
+                                legacy_vehicle_id,
+                                device.device_identifier,
+                                distance_from_center,
+                                float(alert_state.geofence_radius_m),
+                            )
+                            alert_state.geofence_outside_alert_sent = 1
+                    elif alert_state.geofence_outside_alert_sent:
+                        logger.info(
+                            "GEOFENCE ENTER mes_vehicle_id=%s legacy_vehicle_id=%s device=%s distance=%.1fm",
+                            device.vehicle_id,
+                            legacy_vehicle_id,
                             device.device_identifier,
                             distance_from_center,
-                            float(alert_state.geofence_radius_m),
                         )
-                        alert_state.geofence_outside_alert_sent = 1
-                elif alert_state.geofence_outside_alert_sent:
-                    logger.info(
-                        "GEOFENCE ENTER vehicle_id=%s device=%s distance=%.1fm",
-                        device.vehicle_id,
-                        device.device_identifier,
-                        distance_from_center,
-                    )
-                    alert_state.geofence_outside_alert_sent = 0
+                        alert_state.geofence_outside_alert_sent = 0
 
-            alert_state.updated_at = now
+                alert_state.updated_at = now
 
-            save_location(
-                db,
-                vehicle_id=device.vehicle_id,
-                driver_id=None,
-                latitude=latitude,
-                longitude=longitude,
-                speed=float(newest.get("speed_kmh") or 0),
-                battery_level=None,
-                recorded_at=captured_at,
-            )
+                save_location(
+                    db,
+                    vehicle_id=legacy_vehicle_id,
+                    driver_id=None,
+                    latitude=latitude,
+                    longitude=longitude,
+                    speed=float(newest.get("speed_kmh") or 0),
+                    battery_level=None,
+                    recorded_at=captured_at,
+                )
 
             db.commit()
 

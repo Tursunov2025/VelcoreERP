@@ -39,6 +39,7 @@ const UI = {
     total: "Jami",
     moving: "Harakatda",
     stopped: "To‘xtagan",
+    speedUnknown: "Tezlik noma’lum",
     stale: "Sust",
     noSignal: "Signal yo‘q",
     unbound: "Ulanmagan",
@@ -82,6 +83,7 @@ const UI = {
     status: {
       moving: "Harakatda",
       stopped: "To‘xtagan",
+      speed_unknown: "Tezlik noma’lum",
       stale: "Aloqa sust",
       no_signal: "Signal yo‘q",
       unbound: "Qurilma ulanmagan",
@@ -93,6 +95,7 @@ const UI = {
     total: "Всего",
     moving: "В движении",
     stopped: "Стоит",
+    speedUnknown: "Скорость неизвестна",
     stale: "Устарел",
     noSignal: "Нет сигнала",
     unbound: "Не привязан",
@@ -136,6 +139,7 @@ const UI = {
     status: {
       moving: "В движении",
       stopped: "Стоит",
+      speed_unknown: "Скорость неизвестна",
       stale: "Связь устарела",
       no_signal: "Нет сигнала",
       unbound: "Устройство не привязано",
@@ -565,6 +569,7 @@ export default function GpsTvMonitorPage() {
       speed: lang === "ru" ? "Скорость" : "Tezlik",
       moving: t.status.moving,
       stopped: t.status.stopped,
+      speedUnknown: t.status.speed_unknown,
       stale: t.status.stale,
       noSignal: t.status.no_signal,
       unbound: t.status.unbound,
@@ -715,6 +720,12 @@ export default function GpsTvMonitorPage() {
               <div className="label">{t.stopped}</div>
               <div className="value" style={{ color: GPS_TV_STATUS_COLORS.stopped }}>
                 {stats.stopped}
+              </div>
+            </div>
+            <div className="gps-tv-stat">
+              <div className="label">{t.speedUnknown}</div>
+              <div className="value" style={{ color: GPS_TV_STATUS_COLORS.speed_unknown }}>
+                {stats.speed_unknown}
               </div>
             </div>
             <div className="gps-tv-stat">
